@@ -9,10 +9,13 @@ permissions:
   contents: read
 env:
   IMAGE_NAME: bryanmarty/markdownify-mcp
-# One queue for main and tag runs: both can move `latest`.
+# One queue for main and tag runs: both can move `latest`. `queue: max` keeps every pending run; the default
+# (`single`) would let a newer main push cancel a pending release-tag run, and its image and GitHub Release
+# would never be published.
 concurrency:
   group: dockerhub-publish
   cancel-in-progress: false
+  queue: max
 jobs:
   test-and-publish:
     if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
@@ -33,6 +36,8 @@ jobs:
       - name: Resolve release version and image tags
         id: release
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           package_version="$(jq -r .version package.json)"
@@ -55,8 +60,12 @@ jobs:
               major="${version%%.*}"
               minor="${version#*.}"
               minor="${minor%%.*}"
-              released="$(git ls-remote --tags --refs origin 'refs/tags/v*' \
-                | sed -n 's#^.*refs/tags/v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$#\1#p')"
+              # Compare against versions that were actually published (the release job creates a GitHub
+              # Release only after the image was pushed), not against every git tag: a tag this workflow
+              # rejected, such as a mistyped v1.2.1 on the 1.2.0 commit, must not suppress 1.2, 1 or latest.
+              released="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
+                --jq '.[] | select(.draft | not) | .tag_name' \
+                | sed -n 's#^v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$#\1#p')"
               newest() { printf '%s\n%s\n' "$version" "$released" | grep -E "^$1" | sort -V | tail -n 1; }
               tags="$version"
               if [ "$(newest "$major\.$minor\.")" = "$version" ]; then tags="$tags $major.$minor"; fi
@@ -310,7 +319,12 @@ jobs:
             echo
             for t in $IMAGE_TAGS; do echo "- \`$HUB_IMAGE:$t\`"; done
           } >> "$notes"
-          jq -n --arg tag "$tag" --rawfile body "$notes" '{tag_name: $tag, name: $tag, body: $body}' \
+          # Mark the GitHub Release as latest only when the image's `latest` tag moved too, so a patch of an
+          # older line (1.1.5 after 1.2.0) does not become the repository's latest release.
+          make_latest=false
+          case " $IMAGE_TAGS " in *" latest "*) make_latest=true ;; esac
+          jq -n --arg tag "$tag" --arg latest "$make_latest" --rawfile body "$notes" \
+            '{tag_name: $tag, name: $tag, body: $body, make_latest: $latest}' \
             | gh api --method POST "repos/$GITHUB_REPOSITORY/releases" --input - >/dev/null
           echo "Created GitHub Release $tag" >> "$GITHUB_STEP_SUMMARY"
 

@@ -55,13 +55,14 @@ Triggers: every `push` and `pull_request`. No secrets.
 Triggers: `push` to `main`, `push` of tags `v*.*.*`, and `workflow_dispatch`; job
 guarded by `github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')`.
 Concurrency group `dockerhub-publish` (main and tag runs share it: both can move
-`latest`), never cancelled. Jobs `test-and-publish` (25 min) and `release` (5 min).
+`latest`), never cancelled, with `queue: max` so a pending release-tag run is not replaced by a newer main push. Jobs `test-and-publish` (25 min) and `release` (5 min).
 
 - First step "Resolve release version and image tags" (`id: release`), one `case "$GITHUB_REF"`:
   `refs/heads/main` -> tags `sha-<SHA> latest`, version label `sha-<SHA>`;
   `refs/tags/v*` -> fails unless the tag is exactly `vX.Y.Z`, equals `v` + `package.json`'s
   `version` and `CHANGELOG.md` has a `## [X.Y.Z] - ` heading, then tags `X.Y.Z`, plus `X.Y`, `X` and `latest` only when X.Y.Z is the highest
-  released `vX.Y.Z` tag (`git ls-remote --tags`, `sort -V`) in that minor series, major series
+  published release (non-draft GitHub Releases via `gh api`, `sort -V`; a tag this workflow rejected
+  has no release and so cannot suppress them) in that minor series, major series
   or overall, so a patch for an older line never moves them backwards; anything else fails.
   It runs before the tests so a wrong tag fails fast; nothing is pushed until every check below passed.
 
@@ -92,7 +93,8 @@ Concurrency group `dockerhub-publish` (main and tag runs share it: both can move
   the `## [X.Y.Z]` section of `CHANGELOG.md` with awk (up to the next `## [` heading or the
   link definitions; an empty section fails), appends the pushed image tags, and creates the
   release with `gh api --method POST repos/$GITHUB_REPOSITORY/releases` (`GH_TOKEN` is
-  `github.token`). An existing release for the tag is left unchanged. No third-party
+  `github.token`), with `make_latest` true only when the image's `latest` tag moved. An existing
+  release for the tag is left unchanged. No third-party
   release action is used.
 
 ## Releasing
