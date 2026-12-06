@@ -63,9 +63,9 @@ checks need main and the earlier tags).
   fast. A main run passes through. A `refs/tags/v*` run fails unless the tag is exactly
   `vX.Y.Z`, equals `v` + `package.json`'s `version`, `CHANGELOG.md` has a `## [X.Y.Z] - `
   heading and the commit is on main (`git merge-base --is-ancestor HEAD origin/main`). It
-  outputs `version` and `newest_minor`, `newest_major`, `newest`: whether X.Y.Z is the highest
-  `vX.Y.Z` tag on main (`git tag --merged origin/main`, `sort -V`) in its minor series, its
-  major series and overall. A refused tag that stays on main counts too: delete it before retagging.
+  outputs `version` and `newest_minor`, `newest_major`: whether X.Y.Z is the highest
+  `vX.Y.Z` tag on main (`git tag --merged origin/main`, `sort -V`) in its minor series and its
+  major series. A refused tag that stays on main counts too: delete it before retagging.
 - Step "Resolve image tags and labels" (`id: meta`, `docker/metadata-action@v6`, `flavor: latest=false`):
   main -> `sha-<SHA>` and `latest`; a tag -> `X.Y.Z`, plus `X.Y` and `X` only when
   `newest_minor` / `newest_major` are true, so a patch for an older line never moves them
@@ -96,7 +96,11 @@ checks need main and the earlier tags).
   step already put on the tested image (output `published=true`). No rebuild after testing. Secrets are
   used only in the config check and the login step.
 - Job `release` (`needs: test-and-publish`; only for `refs/tags/v*` and only when the
-  image was published) is the only job with `permissions: contents: write`. It extracts
+  image was published) is the only job with `permissions: contents: write`. Its own step
+  "Recheck that this is the newest release" (`id: newest`, checkout with `fetch-depth: 0`) decides
+  from the tags as they are when the job runs whether X.Y.Z is the highest `vX.Y.Z` tag on main;
+  it is not taken from the publication job, whose answer is stale when only this job is re-run
+  after a newer release. It extracts
   the `## [X.Y.Z]` section of `CHANGELOG.md` with awk (up to the next `## [` heading or the
   link definitions; an empty section fails), appends the pushed image tags, and creates the
   release with `gh release create --verify-tag --notes-file ... --latest=<newest>` (`GH_TOKEN` is

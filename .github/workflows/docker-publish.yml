@@ -24,7 +24,6 @@ jobs:
     outputs:
       published: ${{ steps.push.outputs.published }}
       version: ${{ steps.release.outputs.version }}
-      newest: ${{ steps.release.outputs.newest }}
       # Tag names without the image name: a job output that contains a secret's value (the Docker Hub user
       # name is the image's namespace) is dropped by the runner.
       tag_names: ${{ steps.meta.outputs.tag-names }}
@@ -35,8 +34,8 @@ jobs:
           fetch-depth: 0
       # Runs before any test, so a wrong tag fails in seconds. Nothing is pushed here. A main run passes
       # straight through. A tag run must be vX.Y.Z, match package.json, have a CHANGELOG.md section and point at
-      # a commit on main. It then reports whether X.Y.Z is the newest release in its minor series, its major
-      # series and overall (among the vX.Y.Z tags on main), which decides the floating tags below.
+      # a commit on main. It then reports whether X.Y.Z is the newest release in its minor series and its major
+      # series (among the vX.Y.Z tags on main), which decides the floating tags below.
       - name: Validate the release tag
         id: release
         shell: bash
@@ -84,7 +83,6 @@ jobs:
             echo "version=$version"
             echo "newest_minor=$(newest "$major\.$minor\.")"
             echo "newest_major=$(newest "$major\.")"
-            echo "newest=$(newest '')"
           } >> "$GITHUB_OUTPUT"
       # Image tags and OCI labels from the ref:
       #   main    -> sha-<SHA>, latest        (version label sha-<SHA>)
@@ -309,12 +307,28 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      # Decided again here, from the tags as they are now, not taken from the publication job: when only this
+      # job is re-run later (say v1.2.0's failed release after v1.3.0 went out), the earlier answer is stale and
+      # would move the `latest` git tag and GitHub's latest release backwards.
+      - name: Recheck that this is the newest release
+        id: newest
+        shell: bash
+        env:
+          VERSION: ${{ needs.test-and-publish.outputs.version }}
+        run: |
+          set -euo pipefail
+          highest="$(git tag --merged origin/main --list 'v*.*.*' \
+            | sed -n 's#^v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$#\1#p' | sort -V | tail -n 1)"
+          if [ "$highest" = "$VERSION" ]; then echo 'newest=true'; else echo 'newest=false'; fi >> "$GITHUB_OUTPUT"
+          echo "Highest release tag on main: v$highest (this run: v$VERSION)"
       - name: Create the GitHub Release from CHANGELOG.md
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.test-and-publish.outputs.version }}
-          NEWEST: ${{ needs.test-and-publish.outputs.newest }}
+          NEWEST: ${{ steps.newest.outputs.newest }}
           HUB_IMAGE: ${{ env.IMAGE_NAME }}
           TAG_NAMES: ${{ needs.test-and-publish.outputs.tag_names }}
         run: |
@@ -347,7 +361,7 @@ jobs:
       # The `latest` git tag follows the newest release (not main, and not a patch of an older line).
       # Third-party action with contents: write, so it is pinned to a commit.
       - name: Move the latest git tag to the newest release
-        if: needs.test-and-publish.outputs.newest == 'true'
+        if: steps.newest.outputs.newest == 'true'
         uses: EndBug/latest-tag@8fcae8848c1e23fd8212258f69a9619bc62cad67 # v1.6.3
         with:
           ref: latest
