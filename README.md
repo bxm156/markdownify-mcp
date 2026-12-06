@@ -127,7 +127,7 @@ curl --fail http://localhost:8000/healthz
 
 PowerShell can use `Invoke-RestMethod http://localhost:8000/healthz`. The response is `{"status":"ok"}`; `/healthz` is an alias of the `/livez` liveness probe. Use `/readyz` to wait until storage and the converter are ready. Logs are available with `docker compose -f compose.yaml logs`. The local MCP endpoint is `http://localhost:8000/mcp`.
 
-The image runs as UID/GID 10001 and currently supports `linux/amd64`. For a fixed version, replace `latest` with a release tag such as `1.2.0` (recommended in production; `1.2` and `1` follow the newest patch or minor release), a `sha-<full commit SHA>` tag or an image digest. Release notes are in [CHANGELOG.md](CHANGELOG.md). [Image build and publication details](docs/CONTAINERS.md).
+The image runs as UID/GID 10001 and currently supports `linux/amd64`. For a fixed version, replace `latest` with a release tag such as `1.2.0` (recommended in production; `1.2` and `1` follow the newest patch or minor release) or an image digest. Release notes are in [CHANGELOG.md](CHANGELOG.md). [Image build and publication details](docs/CONTAINERS.md).
 
 To build from source instead, use the repository configuration:
 
@@ -357,7 +357,7 @@ bun test src/remote
 
 Root `bun test` runs both the stdio and remote suites (stdio tests that run the real converter are skipped when `markitdown` is not installed). The tests that clone real GitHub repositories are skipped unless `MD_TEST_NETWORK` is exactly `1`; any other value (including `0` or `false`) leaves them skipped.
 
-CI tests every push and PR, including real PDF/Office conversions, Docker builds and three-agent isolation. Publication tests the image before pushing it to Docker Hub: each `main` commit as `latest` and `sha-<commit>`, each release tag `vX.Y.Z` as `X.Y.Z`, `X.Y` and `X` (a release never moves `latest`). See [containers](docs/CONTAINERS.md), [validation history](docs/MULTITENANT-VALIDATION.md) and [milestones](PLAN.md).
+CI tests every PR and `main`, including real PDF/Office conversions, Docker builds and three-agent isolation. Publication tests the image before pushing it to Docker Hub: each release tag `vX.Y.Z` as `X.Y.Z`, `X.Y`, `X` and `latest` (the newest release). A push to `main` publishes nothing. See [containers](docs/CONTAINERS.md), [validation history](docs/MULTITENANT-VALIDATION.md) and [milestones](PLAN.md).
 
 The upstream local stdio entry point remains `dist/index.js` (`bun start`) with local-path and web conversion tools. It is separate from the remote `dist/remote/index.js` service and its seven remote tools. Local mode needs its own Python/dependency setup; the original `Dockerfile` builds stdio mode, while `Dockerfile.remote` builds the service documented here.
 

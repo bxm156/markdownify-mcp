@@ -1,7 +1,7 @@
 services:
   markdownify:
     # Builds from source. To run a published image instead, replace build: with a pinned release tag,
-    # e.g. image: bryanmarty/markdownify-mcp:1.2.0 (tags X.Y.Z, X.Y, X, latest, sha-<commit>; see docs/CONTAINERS.md).
+    # e.g. image: bryanmarty/markdownify-mcp:1.2.0 (tags X.Y.Z, X.Y, X, latest; see docs/CONTAINERS.md).
     build:
       context: .
       dockerfile: Dockerfile.remote

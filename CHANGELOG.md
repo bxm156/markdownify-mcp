@@ -4,12 +4,14 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Container images are published to Docker Hub as `bryanmarty/markdownify-mcp:X.Y.Z` (also `X.Y` and `X`)
-for each release tag `vX.Y.Z`; `latest` follows `main`.
+for each release tag `vX.Y.Z`; `latest` is the newest release.
 
 ## [Unreleased]
 
 ### Changed
 
+- Container images are published for releases only. `latest` is now the newest release instead of the newest
+  `main` commit, and per-commit `sha-<commit>` tags are no longer pushed.
 - Windows is no longer a supported or tested platform for the stdio server; `setup.bat` and the Windows code
   paths remain as they are. macOS and Linux are supported.
 
@@ -54,6 +56,8 @@ These changes can break an existing setup or change observable behaviour:
 
 ### Changed
 
+- Container images are published for releases only. `latest` is now the newest release instead of the newest
+  `main` commit, and per-commit `sha-<commit>` tags are no longer pushed.
 - Node 24 is the runtime of the image and the only supported major ([#75](https://github.com/bxm156/markdownify-mcp/pull/75), [#77](https://github.com/bxm156/markdownify-mcp/pull/77)).
 - The stdio downloader connects with staggered, IPv6-first attempts (RFC 8305 style), budgets each connect and TLS handshake, and moves to the next address on connection-phase resets but never on certificate errors ([#58](https://github.com/bxm156/markdownify-mcp/pull/58), [#64](https://github.com/bxm156/markdownify-mcp/pull/64), [#71](https://github.com/bxm156/markdownify-mcp/pull/71)).
 - Converters run in their own process group with a private temporary directory; a timeout or server shutdown (SIGINT, SIGTERM, SIGHUP) kills the whole tree ([#75](https://github.com/bxm156/markdownify-mcp/pull/75), [#76](https://github.com/bxm156/markdownify-mcp/pull/76)).

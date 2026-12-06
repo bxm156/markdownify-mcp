@@ -4,7 +4,7 @@ services:
       context: .
       dockerfile: Dockerfile.remote
     # With build: above, Compose tags the local build with this name. To run a published image instead, remove
-    # build: and pin a release, e.g. bryanmarty/markdownify-mcp:1.2.0 (tags X.Y.Z, X.Y, X, latest, sha-<commit>;
+    # build: and pin a release, e.g. bryanmarty/markdownify-mcp:1.2.0 (tags X.Y.Z, X.Y, X, latest;
     # see docs/CONTAINERS.md).
     image: bryanmarty/markdownify-mcp:latest
     env_file: .env.jwt

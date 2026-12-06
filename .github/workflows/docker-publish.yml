@@ -1,24 +1,25 @@
 name: Docker Hub publication
+# Images are published for releases only. A push to main publishes nothing: remote-mvp.yml tests it.
 on:
   push:
-    branches: [main]
     # Release tags. The job refuses a tag that is not exactly vX.Y.Z, does not match package.json's version or
     # is not on main.
     tags: ['v*.*.*']
+  # Manual retry of a release: select the tag as the ref. Any other ref is skipped.
   workflow_dispatch:
 permissions:
   contents: read
 env:
   IMAGE_NAME: bryanmarty/markdownify-mcp
-# One queue for main and tag runs. `queue: max` keeps every pending run; the default (`single`) would let a
-# newer main push cancel a pending release-tag run, and its image and GitHub Release would never be published.
+# One queue for all release runs. `queue: max` keeps every pending run; the default (`single`) would let a
+# newer tag cancel a pending release-tag run, and its image and GitHub Release would never be published.
 concurrency:
   group: dockerhub-publish
   cancel-in-progress: false
   queue: max
 jobs:
   test-and-publish:
-    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     outputs:
@@ -32,20 +33,19 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      # Runs before any test, so a wrong tag fails in seconds. Nothing is pushed here. A main run passes
-      # straight through. A tag run must be vX.Y.Z, match package.json, have a CHANGELOG.md section and point at
-      # a commit on main. It then reports whether X.Y.Z is the newest release in its minor series and its major
-      # series (among the vX.Y.Z tags on main), which decides the floating tags below.
+      # Runs before any test, so a wrong tag fails in seconds. Nothing is pushed here. The tag must be vX.Y.Z,
+      # match package.json, have a CHANGELOG.md section and point at a commit on main. It then reports whether
+      # X.Y.Z is the newest release in its minor series, in its major series and overall (among the vX.Y.Z
+      # tags on main), which decides the floating tags below.
       - name: Validate the release tag
         id: release
         shell: bash
         run: |
           set -euo pipefail
           case "$GITHUB_REF" in
-            refs/heads/main) exit 0 ;;
             refs/tags/v*) ;;
             *)
-              echo "::error::Docker Hub publication runs only for main and vX.Y.Z tags, not $GITHUB_REF"
+              echo "::error::Docker Hub publication runs only for vX.Y.Z tags, not $GITHUB_REF"
               exit 1
               ;;
           esac
@@ -77,19 +77,18 @@ jobs:
           minor="${version#*.}"
           minor="${minor%%.*}"
           newest() {
-            if [ "$(printf '%s\n%s\n' "$version" "$others" | grep -E "^$1" | sort -V | tail -n 1)" = "$version" ]; then echo true; else echo false; fi
+            if [ "$(printf '%s\n%s\n' "$version" "$others" | grep -E "^${1:-}" | sort -V | tail -n 1)" = "$version" ]; then echo true; else echo false; fi
           }
           {
             echo "version=$version"
             echo "newest_minor=$(newest "$major\.$minor\.")"
             echo "newest_major=$(newest "$major\.")"
+            echo "newest=$(newest)"
           } >> "$GITHUB_OUTPUT"
-      # Image tags and OCI labels from the ref:
-      #   main    -> sha-<SHA>, latest        (version label sha-<SHA>)
-      #   vX.Y.Z  -> X.Y.Z, [X.Y], [X]        (version label X.Y.Z)
-      # `latest` belongs to main alone, so a release tag never moves it to an older commit. X.Y and X are added
-      # only when the step above found X.Y.Z to be the newest release of that series, so a patch for an older
-      # line never moves them backwards. Title, description and license repeat Dockerfile.remote's labels,
+      # Image tags and OCI labels from the release tag:
+      #   vX.Y.Z  -> X.Y.Z, [X.Y], [X], [latest]        (version label X.Y.Z)
+      # X.Y, X and latest are added only when the step above found X.Y.Z to be the newest release of its minor
+      # series, of its major series and overall, so a patch for an older line never moves them backwards. Title, description and license repeat Dockerfile.remote's labels,
       # which the generated ones would otherwise replace with the repository's name and description.
       - name: Resolve image tags and labels
         id: meta
@@ -101,8 +100,7 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}},enable=${{ steps.release.outputs.newest_minor == 'true' }}
             type=semver,pattern={{major}},enable=${{ steps.release.outputs.newest_major == 'true' }}
-            type=raw,value=sha-${{ github.sha }},priority=300,enable={{is_default_branch}}
-            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=latest,enable=${{ steps.release.outputs.newest == 'true' }}
           labels: |
             org.opencontainers.image.title=Markdownify remote MCP
             org.opencontainers.image.description=Authenticated temporary uploads and isolated agent Markdown conversion jobs
@@ -250,16 +248,6 @@ jobs:
           if ! [[ "$HUB_IMAGE" =~ ^[a-z0-9][a-z0-9_-]*/[a-z0-9][a-z0-9._-]*$ ]]; then
             echo 'Invalid IMAGE_NAME: use lowercase namespace/repository.' >> "$GITHUB_STEP_SUMMARY"
             exit 1
-          fi
-          # A main run whose commit is no longer main's head would move `latest` backwards. Tag runs push only
-          # version tags, which the release step already ordered.
-          if [ "$GITHUB_REF" = refs/heads/main ]; then
-            current_main=$(git ls-remote origin refs/heads/main | cut -f1)
-            if [ "$current_main" != "$GITHUB_SHA" ]; then
-              echo 'ready=false' >> "$GITHUB_OUTPUT"
-              echo 'Image tests passed. Publication skipped because main has advanced; its newer run will publish.' >> "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
           fi
           echo 'ready=true' >> "$GITHUB_OUTPUT"
       - name: Login after all validation passes

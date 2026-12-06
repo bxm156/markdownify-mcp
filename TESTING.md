@@ -224,7 +224,7 @@ Run it when `docs/`, `mkdocs.yml`, `mkdocs_hooks.py`, `README.md`, `SKILL.md`, `
 | Remote MVP, job `stdio-and-compose` | PRs and `main` | `bash -n`; `shellcheck -x`; `docker-smoke-test.test.sh`; `docker compose config -q` x3; stdio image built with cached layers, then `docker-smoke-test.sh` with `SKIP_BUILD=1` |
 | Cross-platform (`cross-platform.yml`) | PRs and `main`; macOS | markitdown 0.1.5 on PATH; `bun run typecheck`; `bun test src/utils.test.ts src/Markdownify.test.ts src/download.test.ts src/server.test.ts src/tools.test.ts` |
 | Docs (`docs.yml`) | PRs and `main` pushes touching doc paths | `pip install -r docs/requirements.txt`; `python mkdocs_hooks.py`; `mkdocs build --strict`; deploys Pages from `main` |
-| Docker Hub publication (`docker-publish.yml`) | push to `main`, manual | typecheck, build, `MD_TEST_NETWORK=1 bun test`, converter/JWT (also `--throw-deprecation`)/LiteLLM smokes, shellcheck, `docker-smoke-test.test.sh`, fixture test; builds the image, checks its Node 24 and `ldd`, tests it with three agents, then pushes |
+| Docker Hub publication (`docker-publish.yml`) | release tags `vX.Y.Z`, manual | typecheck, build, `MD_TEST_NETWORK=1 bun test`, converter/JWT (also `--throw-deprecation`)/LiteLLM smokes, shellcheck, `docker-smoke-test.test.sh`, fixture test; builds the image, checks its Node 24 and `ldd`, tests it with three agents, then pushes |
 
 All jobs take Bun 1.4.2, Node 24, Python 3.12 and uv from `mise.toml` through `jdx/mise-action`; Python packages are installed with `uv pip install --system`. Remote MVP and Cross-platform run for pull requests and for `main` only (a branch without a PR gets no run), and a newer commit on a PR cancels the older run.
 

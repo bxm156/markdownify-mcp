@@ -116,9 +116,9 @@ NO_MKDOCS_2_WARNING=true /tmp/mkdocs-venv/bin/mkdocs build --strict -d /tmp/site
   image with its container checks, gated by the required job `remote`) and **Cross-platform** (`cross-platform.yml`: stdio tests on macOS).
   A branch without a PR gets no CI run.
   **Docs** (`docs.yml`) runs on doc-related paths and deploys GitHub Pages from `main` (Pages source: GitHub Actions).
-  **Docker Hub publication** (`docker-publish.yml`) runs on `main` and on `vX.Y.Z` tags: re-tests, then pushes
-  `latest` and `sha-<SHA>` (main) or `X.Y.Z`, `X.Y`, `X` (tags; the image tag `latest` follows main only), and a tag
-  run creates the GitHub Release and moves the git tag `latest` to the newest release.
+  **Docker Hub publication** (`docker-publish.yml`) runs on `vX.Y.Z` tags only (a push to `main` publishes nothing): re-tests, then pushes
+  `X.Y.Z`, plus `X.Y`, `X` and `latest` when it is the newest release of that series or overall,
+  creates the GitHub Release and moves the git tag `latest` to the newest release.
 - Releasing: bump `package.json` `version`, move `[Unreleased]` in `CHANGELOG.md` into a dated `[X.Y.Z]` section,
   merge, then `git tag vX.Y.Z && git push origin vX.Y.Z`. The workflow refuses a tag that does not match
   `package.json` or is not on `main`. Details: .github/workflows/CLAUDE.md "Releasing".
