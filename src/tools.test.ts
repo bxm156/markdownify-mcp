@@ -31,25 +31,18 @@ describe("tools", () => {
     ]);
   });
 
-  for (const tool of allTools) {
-    describe(tool.name, () => {
-      test("has a description and an object input schema", () => {
-        expect(tool.description?.length).toBeGreaterThan(0);
-        expect(tool.inputSchema.type).toBe("object");
-        expect(Array.isArray(tool.inputSchema.required)).toBe(true);
-      });
-
-      test("is read-only", () => {
-        expect(tool.annotations?.readOnlyHint).toBe(true);
-      });
-
-      test("required properties are declared in properties", () => {
-        for (const key of tool.inputSchema.required ?? []) {
-          expect(tool.inputSchema.properties).toHaveProperty(key);
-        }
-      });
-    });
-  }
+  test("every tool is described, read-only and declares its required properties", () => {
+    for (const tool of allTools) {
+      const where = { tool: tool.name };
+      expect({ ...where, described: (tool.description?.length ?? 0) > 0 }).toEqual({ ...where, described: true });
+      expect({ ...where, type: tool.inputSchema.type }).toEqual({ ...where, type: "object" });
+      expect({ ...where, required: Array.isArray(tool.inputSchema.required) }).toEqual({ ...where, required: true });
+      expect({ ...where, readOnly: tool.annotations?.readOnlyHint }).toEqual({ ...where, readOnly: true });
+      const declared = Object.keys(tool.inputSchema.properties ?? {});
+      expect({ ...where, missing: (tool.inputSchema.required ?? []).filter((key) => !declared.includes(key)) })
+        .toEqual({ ...where, missing: [] });
+    }
+  });
 
   describe("argument schemas match the advertised inputSchema", () => {
     test("every tool has a schema and there are no extras", () => {

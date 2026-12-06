@@ -91,32 +91,47 @@ converterTest("Markdownify.toMarkdown converts DOCX file to Markdown", async () 
   const docxPath = path.join(sampleDataDir, "test.docx");
   const result = await Markdownify.toMarkdown({ filePath: docxPath });
 
-  expect(result).toBeDefined();
-  expect(result.text).toContain("Test DOCX content");
+  // Real Word document (see sample-data/README.md): heading styles, a table and body text.
+  expect(result.text).toContain("AutoGen: Enabling Next-Gen LLM Applications via Multi-Agent Conversation");
+  expect(result.text).toMatch(/^# Abstract$/m);
+  expect(result.text).toMatch(/^# Introduction$/m);
+  expect(result.text).toMatch(/^## d666f1f7-46cb-42bd-9a39-9a39cf2a509f$/m);
+  expect(result.text).toMatch(/^\|.*49e168b7-d2ae-407f-a055-2167576f39a1.*\|$/m);
 });
 
 converterTest("Markdownify.toMarkdown converts XLSX file to Markdown", async () => {
   const xlsxPath = path.join(sampleDataDir, "test.xlsx");
   const result = await Markdownify.toMarkdown({ filePath: xlsxPath });
 
-  expect(result).toBeDefined();
-  expect(result.text).toContain("Test XLSX content");
+  // Real workbook with two sheets: each becomes a heading and a Markdown table.
+  expect(result.text).toMatch(/^## Sheet1$/m);
+  expect(result.text).toMatch(/^\| Alpha \| Beta \| Gamma \| Delta \|$/m);
+  expect(result.text).toMatch(/^\|( --- \|){4}$/m);
+  expect(result.text).toContain("6ff4173b-42a5-4784-9b19-f49caff4d93d");
+  expect(result.text).toMatch(/^## 09060124-b5e7-4717-9d07-3c046eb$/m);
+  expect(result.text).toMatch(/^\| ColA \| ColB \| ColC \| ColD \|$/m);
+  expect(result.text).toContain("affc7dad-52dc-4b98-9b5d-51e65d8a8ad0");
 });
 
 converterTest("Markdownify.toMarkdown converts PPTX file to Markdown", async () => {
   const pptxPath = path.join(sampleDataDir, "test.pptx");
   const result = await Markdownify.toMarkdown({ filePath: pptxPath });
 
-  expect(result).toBeDefined();
-  expect(result.text).toContain("Test PPTX content");
+  // Real deck: slide markers, titles, a table, a chart and grouped shapes.
+  expect(result.text).toContain("<!-- Slide number: 1 -->");
+  expect(result.text).toMatch(/^# AutoGen: Enabling Next-Gen LLM Applications via Multi-Agent Conversation$/m);
+  expect(result.text).toMatch(/^# 2cdda5c8-e50e-4db4-b5f0-9722a649f455$/m);
+  expect(result.text).toMatch(/^\|.*1b92870d-e3b5-4e65-8153-919f4ff45592.*\|$/m);
+  expect(result.text).toMatch(/^### Chart: a3f6004b-6f4f-4ea8-bee3-3741f4dc385f$/m);
+  expect(result.text).toContain("A Nested Shape");
+  expect(result.text.match(/<!-- Slide number: \d+ -->/g)?.length).toBeGreaterThanOrEqual(5);
 });
 
 converterTest("Markdownify.toMarkdown converts image file to Markdown", async () => {
   const imagePath = path.join(sampleDataDir, "test.jpg");
   const result = await Markdownify.toMarkdown({ filePath: imagePath });
 
-  expect(result).toBeDefined();
-  // markitdown returns only whitespace for images without LLM vision config
+  // A real JPEG: markitdown returns only whitespace for images without exiftool or an LLM vision config
   expect(result.text.trim()).toBe("");
 });
 
@@ -878,46 +893,28 @@ test("Markdownify.fromRepo rejects shell metacharacters in URL", async () => {
 });
 
 // Integration tests against diverse real repositories
-networkTest("Markdownify.fromRepo handles a TypeScript repo (sindresorhus/is)", async () => {
-  const result = await Markdownify.fromRepo({
-    repoUrl: "sindresorhus/is",
-  });
+// One real repository per language: its sources must come out as "## File:" sections
+// whose code fences carry the right language tag.
+const languageRepos = [
+  { language: "TypeScript", repoUrl: "sindresorhus/is", file: "source/index.ts", fence: "typescript", manifest: "package.json" },
+  { language: "Python", repoUrl: "pallets/click", file: "src/click/core.py", fence: "python", manifest: "pyproject.toml" },
+  { language: "Rust", repoUrl: "BurntSushi/ripgrep", file: "crates/core/main.rs", fence: "rust", manifest: "Cargo.toml" },
+  { language: "Go", repoUrl: "junegunn/fzf", file: "main.go", fence: "go", manifest: "go.mod" },
+];
 
-  expect(result).toBeDefined();
-  expect(result.text.length).toBeGreaterThan(1000);
-  expect(result.text).toContain("package.json");
-  expect(result.text).toContain("tsconfig");
-}, 120_000);
+for (const { language, repoUrl, file, fence, manifest } of languageRepos) {
+  networkTest(`Markdownify.fromRepo renders a ${language} repo (${repoUrl}) as fenced ${fence} sections`, async () => {
+    const { text } = await Markdownify.fromRepo({ repoUrl });
+    const escaped = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-networkTest("Markdownify.fromRepo handles a Python repo (pallets/click)", async () => {
-  const result = await Markdownify.fromRepo({
-    repoUrl: "pallets/click",
-  });
-
-  expect(result).toBeDefined();
-  expect(result.text.length).toBeGreaterThan(1000);
-  expect(result.text).toContain(".py");
-}, 120_000);
-
-networkTest("Markdownify.fromRepo handles a Rust repo (BurntSushi/ripgrep)", async () => {
-  const result = await Markdownify.fromRepo({
-    repoUrl: "BurntSushi/ripgrep",
-  });
-
-  expect(result).toBeDefined();
-  expect(result.text.length).toBeGreaterThan(5000);
-  expect(result.text).toContain("Cargo.toml");
-}, 120_000);
-
-networkTest("Markdownify.fromRepo handles a Go repo (junegunn/fzf)", async () => {
-  const result = await Markdownify.fromRepo({
-    repoUrl: "junegunn/fzf",
-  });
-
-  expect(result).toBeDefined();
-  expect(result.text.length).toBeGreaterThan(5000);
-  expect(result.text).toContain("go.mod");
-}, 120_000);
+    // The source file and the manifest each get a "## File:" heading followed by a fenced block.
+    expect(text).toMatch(new RegExp(`^## File: ${escaped(file)}\\n\`{3,}${escaped(fence)}\\n`, "m"));
+    expect(text).toMatch(new RegExp(`^## File: ${escaped(manifest)}\\n\`{3,}`, "m"));
+    // More than that one file is fenced in the repository's language.
+    const fences = [...text.matchAll(/^`{3,}([A-Za-z0-9_+-]+)$/gm)].map((match) => match[1]);
+    expect(fences.filter((tag) => tag === fence).length).toBeGreaterThanOrEqual(3);
+  }, 120_000);
+}
 
 networkTest("Markdownify.fromRepo handles full GitLab-style HTTPS URL", async () => {
   const result = await Markdownify.fromRepo({
@@ -1125,8 +1122,8 @@ describe("Markdownify local files", () => {
     process.env.MD_ALLOWED_PATHS = allowedDir;
 
     // Record exactly what reaches the converter, then run the real one (or,
-    // where markitdown is not installed, echo the text it would return for
-    // these plain-text fixtures).
+    // where markitdown is not installed, echo the staged bytes of the plain-text
+    // fixtures; the document test needs the real converter).
     staged = [];
     const realMarkitdown = Markdownify["_markitdown"];
     markitdownSpy = spyOn(Markdownify as any, "_markitdown").mockImplementation(
@@ -1165,7 +1162,7 @@ describe("Markdownify local files", () => {
 
     const result = await Markdownify.toMarkdown({ filePath: docx });
 
-    expect(result.text).toContain("Test DOCX content");
+    expect(result.text).toMatch(/^# Abstract$/m);
     expect(staged).toHaveLength(1);
     // markitdown read a private copy (same extension), never the original path.
     expect(staged[0].path).not.toBe(docx);
