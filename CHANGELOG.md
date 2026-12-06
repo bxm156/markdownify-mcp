@@ -3,8 +3,8 @@
 All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
-Container images are published to Docker Hub as `bryanmarty/markdownify-mcp:X.Y.Z` (also `X.Y`, `X` and `latest`)
-for each release tag `vX.Y.Z`.
+Container images are published to Docker Hub as `bryanmarty/markdownify-mcp:X.Y.Z` (also `X.Y` and `X`)
+for each release tag `vX.Y.Z`; `latest` follows `main`.
 
 ## [Unreleased]
 
