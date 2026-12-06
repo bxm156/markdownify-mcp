@@ -127,7 +127,7 @@ curl --fail http://localhost:8000/healthz
 
 PowerShell can use `Invoke-RestMethod http://localhost:8000/healthz`. The response is `{"status":"ok"}`; `/healthz` is an alias of the `/livez` liveness probe. Use `/readyz` to wait until storage and the converter are ready. Logs are available with `docker compose -f compose.yaml logs`. The local MCP endpoint is `http://localhost:8000/mcp`.
 
-The image runs as UID/GID 10001 and currently supports `linux/amd64`. For a fixed version, replace `latest` with a release tag such as `1.2.0` (recommended in production; `1.2` and `1` follow the newest patch or minor release) or an image digest. Release notes are in [CHANGELOG.md](CHANGELOG.md). [Image build and publication details](docs/CONTAINERS.md).
+The image runs as UID/GID 10001 and currently supports `linux/amd64`. For a fixed version, replace `latest` with a release tag such as `0.1.0` (recommended in production; `1.2` and `1` follow the newest patch or minor release) or an image digest. Release notes are in [CHANGELOG.md](CHANGELOG.md). [Image build and publication details](docs/CONTAINERS.md).
 
 To build from source instead, use the repository configuration:
 

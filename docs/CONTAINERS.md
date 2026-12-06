@@ -41,21 +41,21 @@ Successful configured runs publish these tags:
 
 | Tag | Pushed by | Moves? |
 | --- | --- | --- |
-| `X.Y.Z` (for example `1.2.0`) | release tag `vX.Y.Z` | no: one release |
+| `X.Y.Z` (for example `0.1.0`) | release tag `vX.Y.Z` | no: one release |
 | `X.Y` (for example `1.2`) | release tag, when it is the newest patch of `X.Y` | yes: newest patch of that minor |
 | `X` (for example `1`) | release tag, when it is the newest release of major `X` | yes: newest release of that major |
 | `latest` | release tag, when it is the newest release | yes: newest release |
 
-**Pin `X.Y.Z` in production** (or its digest), and upgrade deliberately after reading [the changelog](https://github.com/bxm156/markdownify-mcp/blob/main/CHANGELOG.md). `X.Y` and `X` pick up later patch or minor releases automatically; `latest` follows the newest release. A patch tagged for an older line (say `1.1.5` after `1.2.0`) moves only `1.1`, never `1`; no release moves `latest`. Release images carry `org.opencontainers.image.version` = `X.Y.Z`.
+**Pin `X.Y.Z` in production** (or its digest), and upgrade deliberately after reading [the changelog](https://github.com/bxm156/markdownify-mcp/blob/main/CHANGELOG.md). `X.Y` and `X` pick up later patch or minor releases automatically; `latest` follows the newest release. A patch tagged for an older line (say `0.0.5` after `0.1.0`) moves only `1.1`, never `1`; no release moves `latest`. Release images carry `org.opencontainers.image.version` = `X.Y.Z`.
 
 A release run refuses a tag that is not exactly `vX.Y.Z` that differs from `v` plus the `version` in `package.json`, whose version has no `## [X.Y.Z] - YYYY-MM-DD` section in `CHANGELOG.md`, or whose commit is not on `main`, before any test runs. After the image is pushed, a separate job with `contents: write` creates the GitHub Release for the tag, with that version's section of `CHANGELOG.md` as its notes (a missing section fails the job). When that release is the newest overall, the job also moves the git tag `latest` to it, so `latest` in the repository is the newest release while the image tag `latest` is the newest `main` commit. How to cut a release: [.github/workflows/CLAUDE.md](../.github/workflows/CLAUDE.md#releasing).
 
 Missing secrets leave the validation green and explicitly report that publication was skipped. A failing check stops publication. Concurrent publication runs are serialized. PR validation remains in the separate Remote MVP workflow; untrusted PRs do not receive Docker Hub secrets.
 
-The current workflow publishes only `linux/amd64`; it makes no claim about tested ARM images. For fully reproducible selection pin the digest of a release (`bryanmarty/markdownify-mcp:1.2.0@sha256:...`): version tags identify the tested source, but Docker Hub tags can be overwritten by operators. For example:
+The current workflow publishes only `linux/amd64`; it makes no claim about tested ARM images. For fully reproducible selection pin the digest of a release (`bryanmarty/markdownify-mcp:0.1.0@sha256:...`): version tags identify the tested source, but Docker Hub tags can be overwritten by operators. For example:
 
 ```sh
-docker pull bryanmarty/markdownify-mcp:1.2.0
+docker pull bryanmarty/markdownify-mcp:0.1.0
 ```
 
 Publication is not deployment: it does not start a publicly hosted server or configure a LiteLLM installation.

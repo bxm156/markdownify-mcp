@@ -8,7 +8,7 @@ for each release tag `vX.Y.Z`; `latest` is the newest release.
 
 ## [Unreleased]
 
-## [1.2.0] - 2026-12-02
+## [0.1.0] - 2026-12-06
 
 First release of this fork (`bxm156/markdownify-mcp`) since upstream 1.1.0. It adds the remote HTTP MCP
 service and its container image, and hardens the stdio server.
@@ -88,5 +88,5 @@ These changes can break an existing setup or change observable behaviour:
 - Windows support in the remote server ([#71](https://github.com/bxm156/markdownify-mcp/pull/71)); the stdio server still runs on Windows.
 - `MD_JWT_PRINCIPALS_FILE` and the JWT principal map: the verified `sub` is the owner ([#6](https://github.com/bxm156/markdownify-mcp/pull/6)).
 
-[Unreleased]: https://github.com/bxm156/markdownify-mcp/compare/v1.2.0...HEAD
-[1.2.0]: https://github.com/bxm156/markdownify-mcp/releases/tag/v1.2.0
+[Unreleased]: https://github.com/bxm156/markdownify-mcp/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/bxm156/markdownify-mcp/releases/tag/v0.1.0
