@@ -2,16 +2,16 @@ name: Docker Hub publication
 on:
   push:
     branches: [main]
-    # Release tags. The job refuses a tag that is not exactly vX.Y.Z or does not match package.json's version.
+    # Release tags. The job refuses a tag that is not exactly vX.Y.Z, does not match package.json's version or
+    # is not on main.
     tags: ['v*.*.*']
   workflow_dispatch:
 permissions:
   contents: read
 env:
   IMAGE_NAME: bryanmarty/markdownify-mcp
-# One queue for main and tag runs: both can move `latest`. `queue: max` keeps every pending run; the default
-# (`single`) would let a newer main push cancel a pending release-tag run, and its image and GitHub Release
-# would never be published.
+# One queue for main and tag runs. `queue: max` keeps every pending run; the default (`single`) would let a
+# newer main push cancel a pending release-tag run, and its image and GitHub Release would never be published.
 concurrency:
   group: dockerhub-publish
   cancel-in-progress: false
@@ -24,71 +24,91 @@ jobs:
     outputs:
       published: ${{ steps.push.outputs.published }}
       version: ${{ steps.release.outputs.version }}
-      tags: ${{ steps.release.outputs.tags }}
+      newest: ${{ steps.release.outputs.newest }}
+      # Tag names without the image name: a job output that contains a secret's value (the Docker Hub user
+      # name is the image's namespace) is dropped by the runner.
+      tag_names: ${{ steps.meta.outputs.tag-names }}
     steps:
+      # Full history and all tags: the release check below needs main and the earlier release tags.
       - uses: actions/checkout@v5
-      # Decides everything that depends on the ref before any test runs, so a wrong tag fails in seconds and the
-      # candidate image gets its org.opencontainers.image.version label at build time. Nothing is pushed here.
-      #   refs/heads/main     -> sha-<SHA> latest                (label: sha-<SHA>)
-      #   refs/tags/vX.Y.Z    -> X.Y.Z [X.Y] [X] [latest]        (label: X.Y.Z)
-      # On a tag, X.Y, X and latest are added only when X.Y.Z is the highest released vX.Y.Z tag in that minor
-      # series, major series or overall, so tagging a patch for an older line never moves them backwards.
-      - name: Resolve release version and image tags
+        with:
+          fetch-depth: 0
+      # Runs before any test, so a wrong tag fails in seconds. Nothing is pushed here. A main run passes
+      # straight through. A tag run must be vX.Y.Z, match package.json, have a CHANGELOG.md section and point at
+      # a commit on main. It then reports whether X.Y.Z is the newest release in its minor series, its major
+      # series and overall (among the vX.Y.Z tags on main), which decides the floating tags below.
+      - name: Validate the release tag
         id: release
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          package_version="$(jq -r .version package.json)"
           case "$GITHUB_REF" in
-            refs/tags/v*)
-              version="${GITHUB_REF#refs/tags/v}"
-              if ! [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-                echo "::error::Release tag v$version is not of the form vX.Y.Z (numbers only, no suffix)"
-                exit 1
-              fi
-              if [ "$version" != "$package_version" ]; then
-                echo "::error::Tag v$version does not match package.json version $package_version. Bump package.json and CHANGELOG.md on main, then tag that commit as v$package_version."
-                exit 1
-              fi
-              # The release job publishes this section as the release notes; fail now rather than after the push.
-              if ! grep -qF "## [$version] - " CHANGELOG.md; then
-                echo "::error::CHANGELOG.md has no '## [$version] - YYYY-MM-DD' section for tag v$version"
-                exit 1
-              fi
-              major="${version%%.*}"
-              minor="${version#*.}"
-              minor="${minor%%.*}"
-              # Compare against versions that were actually published (the release job creates a GitHub
-              # Release only after the image was pushed), not against every git tag: a tag this workflow
-              # rejected, such as a mistyped v1.2.1 on the 1.2.0 commit, must not suppress 1.2, 1 or latest.
-              released="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
-                --jq '.[] | select(.draft | not) | .tag_name' \
-                | sed -n 's#^v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$#\1#p')"
-              newest() { printf '%s\n%s\n' "$version" "$released" | grep -E "^$1" | sort -V | tail -n 1; }
-              tags="$version"
-              if [ "$(newest "$major\.$minor\.")" = "$version" ]; then tags="$tags $major.$minor"; fi
-              if [ "$(newest "$major\.")" = "$version" ]; then tags="$tags $major"; fi
-              if [ "$(newest '')" = "$version" ]; then tags="$tags latest"; fi
-              label="$version"
-              ;;
-            refs/heads/main)
-              version=""
-              tags="sha-$GITHUB_SHA latest"
-              label="sha-$GITHUB_SHA"
-              ;;
+            refs/heads/main) exit 0 ;;
+            refs/tags/v*) ;;
             *)
               echo "::error::Docker Hub publication runs only for main and vX.Y.Z tags, not $GITHUB_REF"
               exit 1
               ;;
           esac
-          echo "Ref $GITHUB_REF: image tags [$tags], version label $label"
+          version="${GITHUB_REF#refs/tags/v}"
+          if ! [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::Release tag v$version is not of the form vX.Y.Z (numbers only, no suffix)"
+            exit 1
+          fi
+          package_version="$(jq -r .version package.json)"
+          if [ "$version" != "$package_version" ]; then
+            echo "::error::Tag v$version does not match package.json version $package_version. Bump package.json and CHANGELOG.md on main, then tag that commit as v$package_version."
+            exit 1
+          fi
+          # The release job publishes this section as the release notes; fail now rather than after the push.
+          if ! grep -qF "## [$version] - " CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no '## [$version] - YYYY-MM-DD' section for tag v$version"
+            exit 1
+          fi
+          # Releases come from reviewed history only: a tag on a branch that was never merged is refused.
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::Tag v$version points at a commit that is not on main. Merge it first, then tag the merge commit."
+            exit 1
+          fi
+          # Other release tags on main. A tag this workflow refused (say a mistyped v1.2.1) counts too, so
+          # delete such a tag before tagging again.
+          others="$(git tag --merged origin/main --list 'v*.*.*' \
+            | sed -n 's#^v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$#\1#p')"
+          major="${version%%.*}"
+          minor="${version#*.}"
+          minor="${minor%%.*}"
+          newest() {
+            if [ "$(printf '%s\n%s\n' "$version" "$others" | grep -E "^$1" | sort -V | tail -n 1)" = "$version" ]; then echo true; else echo false; fi
+          }
           {
             echo "version=$version"
-            echo "tags=$tags"
-            echo "label=$label"
+            echo "newest_minor=$(newest "$major\.$minor\.")"
+            echo "newest_major=$(newest "$major\.")"
+            echo "newest=$(newest '')"
           } >> "$GITHUB_OUTPUT"
+      # Image tags and OCI labels from the ref:
+      #   main    -> sha-<SHA>, latest        (version label sha-<SHA>)
+      #   vX.Y.Z  -> X.Y.Z, [X.Y], [X]        (version label X.Y.Z)
+      # `latest` belongs to main alone, so a release tag never moves it to an older commit. X.Y and X are added
+      # only when the step above found X.Y.Z to be the newest release of that series, so a patch for an older
+      # line never moves them backwards. Title, description and license repeat Dockerfile.remote's labels,
+      # which the generated ones would otherwise replace with the repository's name and description.
+      - name: Resolve image tags and labels
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGE_NAME }}
+          flavor: latest=false
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ steps.release.outputs.newest_minor == 'true' }}
+            type=semver,pattern={{major}},enable=${{ steps.release.outputs.newest_major == 'true' }}
+            type=raw,value=sha-${{ github.sha }},priority=300,enable={{is_default_branch}}
+            type=raw,value=latest,enable={{is_default_branch}}
+          labels: |
+            org.opencontainers.image.title=Markdownify remote MCP
+            org.opencontainers.image.description=Authenticated temporary uploads and isolated agent Markdown conversion jobs
+            org.opencontainers.image.licenses=MIT
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.2
@@ -168,6 +188,8 @@ jobs:
           # Remove the placeholders so the build context for the image stays as it was.
           rm -rf .env.remote .env.multitenant .env.jwt secrets
       - uses: docker/setup-buildx-action@v4
+      # The candidate carries its local test name and every Docker Hub tag, so the push step below pushes the
+      # image that was tested, without a rebuild.
       - name: Build candidate without registry credentials
         uses: docker/build-push-action@v7
         with:
@@ -176,10 +198,11 @@ jobs:
           platforms: linux/amd64
           load: true
           push: false
-          tags: markdownify-remote:publish-candidate
-          build-args: |
-            VCS_REF=${{ github.sha }}
-            VERSION=${{ steps.release.outputs.label }}
+          tags: |
+            markdownify-remote:publish-candidate
+            ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: VCS_REF=${{ github.sha }}
       - name: Check the candidate's Node version and shared libraries
         shell: bash
         run: |
@@ -242,8 +265,8 @@ jobs:
             echo 'Invalid IMAGE_NAME: use lowercase namespace/repository.' >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
-          # A main run whose commit is no longer main's head would move `latest` backwards. Tag runs publish
-          # their own version tags; the release step decided which floating tags they may move.
+          # A main run whose commit is no longer main's head would move `latest` backwards. Tag runs push only
+          # version tags, which the release step already ordered.
           if [ "$GITHUB_REF" = refs/heads/main ]; then
             current_main=$(git ls-remote origin refs/heads/main | cut -f1)
             if [ "$current_main" != "$GITHUB_SHA" ]; then
@@ -264,18 +287,16 @@ jobs:
         if: steps.publication.outputs.ready == 'true'
         shell: bash
         env:
-          HUB_IMAGE: ${{ env.IMAGE_NAME }}
-          IMAGE_TAGS: ${{ steps.release.outputs.tags }}
+          IMAGE_REFS: ${{ steps.meta.outputs.tags }}
         run: |
           set -euo pipefail
-          published=""
-          for tag in $IMAGE_TAGS; do
-            docker tag markdownify-remote:publish-candidate "$HUB_IMAGE:$tag"
-            docker push "$HUB_IMAGE:$tag"
-            published="$published $HUB_IMAGE:$tag"
-          done
+          while IFS= read -r ref; do
+            [ -n "$ref" ] || continue
+            docker push "$ref"
+            echo "- \`$ref\`" >> "$RUNNER_TEMP/published.md"
+          done <<<"$IMAGE_REFS"
           echo 'published=true' >> "$GITHUB_OUTPUT"
-          echo "Published tested linux/amd64 image:$published" >> "$GITHUB_STEP_SUMMARY"
+          { echo 'Published tested linux/amd64 image:'; cat "$RUNNER_TEMP/published.md"; } >> "$GITHUB_STEP_SUMMARY"
 
   # GitHub Release for a vX.Y.Z tag, after its image was tested and pushed. Separate job so only it gets
   # contents: write. Notes are the tag's section of CHANGELOG.md; a missing section fails the job.
@@ -292,13 +313,14 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          HUB_IMAGE: ${{ env.IMAGE_NAME }}
           VERSION: ${{ needs.test-and-publish.outputs.version }}
-          IMAGE_TAGS: ${{ needs.test-and-publish.outputs.tags }}
+          NEWEST: ${{ needs.test-and-publish.outputs.newest }}
+          HUB_IMAGE: ${{ env.IMAGE_NAME }}
+          TAG_NAMES: ${{ needs.test-and-publish.outputs.tag_names }}
         run: |
           set -euo pipefail
           tag="v$VERSION"
-          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" >/dev/null 2>&1; then
+          if gh release view "$tag" >/dev/null 2>&1; then
             echo "Release $tag already exists; left unchanged." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
@@ -317,14 +339,15 @@ jobs:
             echo
             echo '### Container image'
             echo
-            for t in $IMAGE_TAGS; do echo "- \`$HUB_IMAGE:$t\`"; done
+            while IFS= read -r name; do [ -z "$name" ] || echo "- \`$HUB_IMAGE:$name\`"; done <<<"$TAG_NAMES"
           } >> "$notes"
-          # Mark the GitHub Release as latest only when the image's `latest` tag moved too, so a patch of an
-          # older line (1.1.5 after 1.2.0) does not become the repository's latest release.
-          make_latest=false
-          case " $IMAGE_TAGS " in *" latest "*) make_latest=true ;; esac
-          jq -n --arg tag "$tag" --arg latest "$make_latest" --rawfile body "$notes" \
-            '{tag_name: $tag, name: $tag, body: $body, make_latest: $latest}' \
-            | gh api --method POST "repos/$GITHUB_REPOSITORY/releases" --input - >/dev/null
+          # A patch of an older line (1.1.5 after 1.2.0) must not become the repository's latest release.
+          gh release create "$tag" --verify-tag --title "$tag" --notes-file "$notes" --latest="$NEWEST"
           echo "Created GitHub Release $tag" >> "$GITHUB_STEP_SUMMARY"
-
+      # The `latest` git tag follows the newest release (not main, and not a patch of an older line).
+      # Third-party action with contents: write, so it is pinned to a commit.
+      - name: Move the latest git tag to the newest release
+        if: needs.test-and-publish.outputs.newest == 'true'
+        uses: EndBug/latest-tag@8fcae8848c1e23fd8212258f69a9619bc62cad67 # v1.6.3
+        with:
+          ref: latest
