@@ -197,13 +197,13 @@ jobs:
           bun scripts/multitenant-http-smoke.ts
           # The documented streaming helper against the same multitenant container, as agent "a".
           # MD_TEST_AGENT_KEYS (JSON, masked) was exported by the registry step through GITHUB_ENV.
-          example_output="$RUNNER_TEMP/upload-and-convert.md"
+          example_output="$RUNNER_TEMP/multitenant-upload-and-convert.md"
           agent_a_token="$(jq -r .a <<<"$MD_TEST_AGENT_KEYS")"
           MCP_TOKEN="$agent_a_token" CONVERSION_DEADLINE_MS=120000 \
             bun examples/upload-and-convert.ts src/sample-data/test.pdf "$example_output"
           grep -q 'Test PDF content' "$example_output"
           # The same helper under plain Node (no Bun, no src/), then the compiled copy inside the image.
-          node_output="$RUNNER_TEMP/upload-and-convert-node.md"
+          node_output="$RUNNER_TEMP/multitenant-upload-and-convert-node.md"
           MCP_TOKEN="$agent_a_token" CONVERSION_DEADLINE_MS=120000 \
             node --experimental-strip-types --no-warnings examples/upload-and-convert.ts src/sample-data/test.pdf "$node_output"
           grep -q 'Test PDF content' "$node_output"
