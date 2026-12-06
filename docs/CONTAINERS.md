@@ -12,7 +12,7 @@ From the repository root:
 docker build -f Dockerfile.remote --build-arg VCS_REF="$(git rev-parse HEAD)" -t markdownify-remote:local .
 ```
 
-The image compiles TypeScript with Bun 1.4.2, installs production JavaScript dependencies in a separate stage, and runs Node 24 with Python 3.12 and MarkItDown 0.1.5. The Node binary comes from the `NODE_IMAGE` build argument (default `node:24-bookworm-slim`; Node 24 is the only supported major); keep it on bookworm, the Debian release of the Python runtime stage, because only the binary is copied across. TypeScript and Bun are excluded from the final runtime. OCI labels include the source repository, license, and revision; provide `VCS_REF` when building outside CI.
+The image compiles TypeScript with Bun 1.4.2, installs production JavaScript dependencies in a separate stage, and runs Node 24 with Python 3.12 and MarkItDown 0.1.5. The Node binary comes from the `NODE_IMAGE` build argument (default `node:24-bookworm-slim`; Node 24 is the only supported major); keep it on bookworm, the Debian release of the Python runtime stage, because only the binary is copied across. TypeScript and Bun are excluded from the final runtime. OCI labels include the source repository, license, revision (`VCS_REF`) and version (`VERSION`: `X.Y.Z` on release builds, `sha-<commit>` on `main` builds, `unknown` otherwise); provide them when building outside CI.
 
 The container runs as UID/GID 10001. Persist `/data` in one named volume and run one server process per volume. Mount only the hashed agent registry at `/run/markdownify/agents.json`, read-only. Raw token files remain with their respective client runtimes. Secrets are excluded from the build context and never passed as Docker build arguments.
 
@@ -35,19 +35,28 @@ The publication target is **`bryanmarty/markdownify-mcp`**. In this GitHub repos
 
 Use a token rather than an account password. Do not paste either credential into issues, PR descriptions, source files, or chat. Create the target Docker Hub repository and choose its visibility before enabling publication.
 
-[Docker Hub publication](../.github/workflows/docker-publish.yml) runs on pushes to `main` and manual dispatches selecting `main`. Other branches cannot publish. It checks out the event commit, builds/tests the source, runs real converter checks, loads a `linux/amd64` image, and exercises the actual image with three disposable agent credentials. Only after those checks does it log into Docker Hub and tag/push that same tested image; there is no second rebuild.
+[Docker Hub publication](../.github/workflows/docker-publish.yml) runs on pushes to `main`, on release tags `vX.Y.Z`, and on manual dispatches selecting either. Other branches cannot publish. It checks out the event commit, builds/tests the source, runs real converter checks, loads a `linux/amd64` image, and exercises the actual image with three disposable agent credentials. Only after those checks does it log into Docker Hub and tag/push that same tested image; there is no second rebuild.
 
-Successful configured runs publish:
+Successful configured runs publish these tags:
 
-- `bryanmarty/markdownify-mcp:latest`
-- `bryanmarty/markdownify-mcp:sha-<full tested commit SHA>`
+| Tag | Pushed by | Moves? |
+| --- | --- | --- |
+| `X.Y.Z` (for example `1.2.0`) | release tag `vX.Y.Z` | no: one release |
+| `X.Y` (for example `1.2`) | release tag, when it is the newest patch of `X.Y` | yes: newest patch of that minor |
+| `X` (for example `1`) | release tag, when it is the newest release of major `X` | yes: newest release of that major |
+| `latest` | every `main` commit, and a release tag that is the newest release overall | yes: newest `main` commit or release |
+| `sha-<full commit SHA>` | every `main` commit | no: one commit |
 
-Missing secrets leave the validation green and explicitly report that publication was skipped. A failing check stops publication. Concurrent publication runs are serialized, and a run skips publication if `main` has already advanced before the publication check. PR validation remains in the separate Remote MVP workflow; untrusted PRs do not receive Docker Hub secrets.
+**Pin `X.Y.Z` in production** (or its digest), and upgrade deliberately after reading [the changelog](https://github.com/bxm156/markdownify-mcp/blob/main/CHANGELOG.md). `X.Y` and `X` pick up later patch or minor releases automatically; `latest` follows `main` and may contain unreleased changes. A patch tagged for an older line (say `1.1.5` after `1.2.0`) moves only `1.1`, never `1` or `latest`. Release images carry `org.opencontainers.image.version` = `X.Y.Z`.
 
-The current workflow publishes only `linux/amd64`; it makes no claim about tested ARM images. Pin deployments to a published image digest for reproducible selection. Commit tags identify the tested source but Docker Hub tags can be overwritten by operators. After the first successful publication:
+A release run refuses a tag that is not exactly `vX.Y.Z` or that differs from `v` plus the `version` in `package.json`, or whose version has no `## [X.Y.Z] - YYYY-MM-DD` section in `CHANGELOG.md`, before any test runs. After the image is pushed, a separate job with `contents: write` creates the GitHub Release for the tag, with that version's section of `CHANGELOG.md` as its notes (a missing section fails the job). How to cut a release: [.github/workflows/CLAUDE.md](../.github/workflows/CLAUDE.md#releasing).
+
+Missing secrets leave the validation green and explicitly report that publication was skipped. A failing check stops publication. Concurrent publication runs (main and tags) are serialized, and a `main` run skips publication if `main` has already advanced before the publication check. PR validation remains in the separate Remote MVP workflow; untrusted PRs do not receive Docker Hub secrets.
+
+The current workflow publishes only `linux/amd64`; it makes no claim about tested ARM images. For fully reproducible selection pin the digest of a release (`bryanmarty/markdownify-mcp:1.2.0@sha256:...`): version and commit tags identify the tested source, but Docker Hub tags can be overwritten by operators. For example:
 
 ```sh
-docker pull bryanmarty/markdownify-mcp:latest
+docker pull bryanmarty/markdownify-mcp:1.2.0
 ```
 
 Publication is not deployment: it does not start a publicly hosted server or configure a LiteLLM installation.

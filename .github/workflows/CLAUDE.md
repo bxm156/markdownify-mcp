@@ -52,9 +52,19 @@ Triggers: every `push` and `pull_request`. No secrets.
 
 ## docker-publish.yml ("Docker Hub publication")
 
-Triggers: `push` to `main` and `workflow_dispatch`; job guarded by
-`github.ref == 'refs/heads/main'`. Concurrency group `dockerhub-main`, never
-cancelled. Job `test-and-publish`, 25 min.
+Triggers: `push` to `main`, `push` of tags `v*.*.*`, and `workflow_dispatch`; job
+guarded by `github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')`.
+Concurrency group `dockerhub-publish` (main and tag runs share it: both can move
+`latest`), never cancelled, with `queue: max` so a pending release-tag run is not replaced by a newer main push. Jobs `test-and-publish` (25 min) and `release` (5 min).
+
+- First step "Resolve release version and image tags" (`id: release`), one `case "$GITHUB_REF"`:
+  `refs/heads/main` -> tags `sha-<SHA> latest`, version label `sha-<SHA>`;
+  `refs/tags/v*` -> fails unless the tag is exactly `vX.Y.Z`, equals `v` + `package.json`'s
+  `version` and `CHANGELOG.md` has a `## [X.Y.Z] - ` heading, then tags `X.Y.Z`, plus `X.Y`, `X` and `latest` only when X.Y.Z is the highest
+  published release (non-draft GitHub Releases via `gh api`, `sort -V`; a tag this workflow rejected
+  has no release and so cannot suppress them) in that minor series, major series
+  or overall, so a patch for an older line never moves them backwards; anything else fails.
+  It runs before the tests so a wrong tag fails fast; nothing is pushed until every check below passed.
 
 - Re-runs the cheap or image-relevant source checks (typecheck, env docs check,
   assert guard, build, `MD_TEST_NETWORK=1 bun test`, converter/JWT/LiteLLM smokes
@@ -63,7 +73,8 @@ cancelled. Job `test-and-publish`, 25 min.
   for the three compose files). It relies on remote-mvp.yml for `docker-smoke-test.sh`
   (a second image build of the unpublished stdio Dockerfile), the single-key container
   smoke, and the LiteLLM `-O` run and negative-path harness. Then it builds
-  `Dockerfile.remote` (linux/amd64, `VCS_REF=$GITHUB_SHA`, `load: true`,
+  `Dockerfile.remote` (linux/amd64, `VCS_REF=$GITHUB_SHA`, `VERSION=<label>` for
+  `org.opencontainers.image.version`, `load: true`,
   `push: false`) without registry credentials, checks that its `node` is 24.x and
   `ldd /usr/local/bin/node` has no `not found`, and tests that image with three
   disposable agents: the multitenant smoke, then `examples/upload-and-convert.ts` as
@@ -72,11 +83,32 @@ cancelled. Job `test-and-publish`, 25 min.
   the same three runs as remote-mvp.yml's single-key step.
 - A "Check publication configuration" step sets `ready=true` only if secrets
   `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` exist, `IMAGE_NAME` is valid
-  (`bryanmarty/markdownify-mcp`), and `main` has not advanced past `$GITHUB_SHA`
-  (`git ls-remote`). Otherwise it reports a skip in the step summary and stays green.
-- Only then: `docker/login-action`, then tag and push the same tested image as
-  `sha-<full SHA>` and `latest`. No rebuild after testing. Secrets are used
-  only in the config check and the login step.
+  (`bryanmarty/markdownify-mcp`), and, on main runs only, `main` has not advanced past
+  `$GITHUB_SHA` (`git ls-remote`). Otherwise it reports a skip in the step summary and stays green.
+- Only then: `docker/login-action`, then tag and push the same tested image under each
+  tag from the first step (output `published=true`). No rebuild after testing. Secrets are
+  used only in the config check and the login step.
+- Job `release` (`needs: test-and-publish`; only for `refs/tags/v*` and only when the
+  image was published) is the only job with `permissions: contents: write`. It extracts
+  the `## [X.Y.Z]` section of `CHANGELOG.md` with awk (up to the next `## [` heading or the
+  link definitions; an empty section fails), appends the pushed image tags, and creates the
+  release with `gh api --method POST repos/$GITHUB_REPOSITORY/releases` (`GH_TOKEN` is
+  `github.token`), with `make_latest` true only when the image's `latest` tag moved. An existing
+  release for the tag is left unchanged. No third-party
+  release action is used.
+
+## Releasing
+
+1. On a branch: bump `version` in `package.json` (`bun install --frozen-lockfile` must
+   stay clean; the version is not in `bun.lock`) and move the `[Unreleased]` entries of
+   `CHANGELOG.md` into a new `## [X.Y.Z] - YYYY-MM-DD` section (Keep a Changelog; update
+   the link definitions at the bottom). Open a PR and merge it to `main`.
+2. Tag the merge commit and push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+3. `docker-publish.yml` re-runs every check on the tag, refuses a tag that does not match
+   `package.json`, pushes `X.Y.Z` (and `X.Y`, `X`, `latest` when it is the newest), then
+   creates the GitHub Release from the changelog section. A failed run can be retried
+   with "Re-run jobs" or a `workflow_dispatch` selecting the tag; never move a pushed tag.
+   Pre-release suffixes (`v1.3.0-rc.1`) are not supported.
 
 ## docs.yml ("Docs")
 

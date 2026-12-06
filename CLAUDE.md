@@ -103,6 +103,7 @@ NO_MKDOCS_2_WARNING=true /tmp/mkdocs-venv/bin/mkdocs build --strict -d /tmp/site
 - `compose.remote.yaml` (single API key), `compose.multitenant.yaml` (agent registry), `compose.jwt.yaml` (LiteLLM JWT).
 - `.env.remote.example`, `.env.multitenant.example`, `.env.jwt.example` - templates for the matching compose file; real `.env.*` files and `secrets/` are never committed.
 - `SKILL.md` - agent skill that runtimes load to use the remote service; `PLAN.md` - milestone plan. Both render on the docs site.
+- `CHANGELOG.md` - Keep a Changelog release notes; the release job publishes each version's section. Not on the docs site.
 - `pyproject.toml`, `uv.lock`, `.python-version` - the Python side (`.venv`); `setup.sh`/`setup.bat`/`preinstall.js` - the npm preinstall hook.
 
 ## Git workflow
@@ -111,7 +112,11 @@ NO_MKDOCS_2_WARNING=true /tmp/mkdocs-venv/bin/mkdocs build --strict -d /tmp/site
 - CI on every push and PR: **Remote MVP** (`remote-mvp.yml`: Linux, full tests, smokes, Docker builds and
   container checks) and **Cross-platform** (`cross-platform.yml`: stdio tests on macOS and Windows).
   **Docs** (`docs.yml`) runs on doc-related paths and deploys GitHub Pages from `main` (Pages source: GitHub Actions).
-  **Docker Hub publication** (`docker-publish.yml`) runs on `main` only: re-tests, then pushes `latest` and `sha-<SHA>`.
+  **Docker Hub publication** (`docker-publish.yml`) runs on `main` and on `vX.Y.Z` tags: re-tests, then pushes
+  `latest` and `sha-<SHA>` (main) or `X.Y.Z`, `X.Y`, `X`, `latest` (tags) and creates the GitHub Release.
+- Releasing: bump `package.json` `version`, move `[Unreleased]` in `CHANGELOG.md` into a dated `[X.Y.Z]` section,
+  merge, then `git tag vX.Y.Z && git push origin vX.Y.Z`. The workflow refuses a tag that does not match
+  `package.json`. Details: .github/workflows/CLAUDE.md "Releasing".
 - Docker is not available in the Claude cloud container: Docker and compose steps are verified by CI only.
   Say so in the PR description when you change them.
 

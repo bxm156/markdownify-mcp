@@ -24,10 +24,13 @@ RUN bun install --frozen-lockfile --ignore-scripts --production
 FROM ${NODE_IMAGE} AS node
 FROM python:3.12-slim-bookworm AS runtime
 ARG VCS_REF=unknown
+# Release version (X.Y.Z) on tag builds, sha-<commit> on main builds; see .github/workflows/docker-publish.yml.
+ARG VERSION=unknown
 LABEL org.opencontainers.image.title="Markdownify remote MCP" \
     org.opencontainers.image.description="Authenticated temporary uploads and isolated agent Markdown conversion jobs" \
     org.opencontainers.image.source="https://github.com/bxm156/markdownify-mcp" \
     org.opencontainers.image.revision="${VCS_REF}" \
+    org.opencontainers.image.version="${VERSION}" \
     org.opencontainers.image.licenses="MIT"
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 RUN apt-get update && apt-get install -y --no-install-recommends libstdc++6 ca-certificates git \
