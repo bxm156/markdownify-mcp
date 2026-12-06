@@ -1054,9 +1054,10 @@ describe("Markdownify local files", () => {
     delete process.env.MD_SHARE_DIR;
     process.env.MD_ALLOWED_PATHS = allowedDir;
 
-    // Record exactly what reaches the converter, then run the real one (or,
-    // where markitdown is not installed, echo the staged bytes of the plain-text
-    // fixtures; the document test needs the real converter).
+    // Record exactly what reaches the converter. The plain-text fixtures are
+    // echoed instead of converted: these tests are about which bytes are
+    // staged, and starting Python for each costs most of a second. Anything
+    // else (the document test) runs the real converter.
     staged = [];
     const realMarkitdown = Markdownify["_markitdown"];
     markitdownSpy = spyOn(Markdownify as any, "_markitdown").mockImplementation(
@@ -1065,7 +1066,7 @@ describe("Markdownify local files", () => {
           path: inputPath,
           content: fs.readFileSync(inputPath, "latin1"),
         });
-        return hasMarkitdown
+        return hasMarkitdown && path.extname(inputPath) !== ".txt"
           ? realMarkitdown.call(Markdownify, inputPath, stagingDir, projectRoot)
           : fs.readFileSync(inputPath, "utf-8");
       },

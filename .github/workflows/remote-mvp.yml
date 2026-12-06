@@ -1,18 +1,26 @@
 name: Remote MVP
+# Pull requests and main only: a push to a PR branch already runs as `pull_request`, so `push` there would
+# run everything twice.
 on:
   push:
+    branches: [main]
   pull_request:
 permissions:
   contents: read
+# A newer commit on a pull request replaces the run of the older one. Runs on main are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  # `remote` is the single required status check for branch protection. Node 24 is the only supported
-  # runtime (engines.node >=24.2) and the image default, so this job tests that major alone.
-  remote:
+  # `tests`, `smokes` and `image` run in parallel; `remote` at the end is the single required status check
+  # and passes only when all three did. Node 24 is the only supported runtime (engines.node >=24.2) and the
+  # image default, so no job has a Node matrix.
+  tests:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
-      # Bun, Node and Python at the versions in mise.toml.
+      # Bun, Node, Python and uv at the versions in mise.toml.
       - uses: jdx/mise-action@v5
       # Node-only tests skip when node is missing; fail loudly if PATH has another major.
       - name: Check the Node major on PATH
@@ -42,10 +50,8 @@ jobs:
               print(f"::error file={place.split(':')[0]},line={place.split(':')[1]}::Use an explicit raise instead of assert (python -O strips it)")
           sys.exit(1 if found else 0)
           PY
-      - run: bun run build:remote
-      - run: bun test src/remote
-      - run: python -m pip install 'markitdown[pdf,docx,xlsx,pptx]==0.1.5'
-      - name: Build stdio server
+      - run: uv pip install --system 'markitdown[pdf,docx,xlsx,pptx]==0.1.5'
+      - name: Build both servers
         run: bun run build
       - name: Run full test suite (stdio and remote)
         run: bun test
@@ -55,6 +61,15 @@ jobs:
         run: |
           python scripts/create_remote_fixtures_test.py
           python -O scripts/create_remote_fixtures_test.py
+  smokes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: jdx/mise-action@v5
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: uv pip install --system 'markitdown[pdf,docx,xlsx,pptx]==0.1.5' 'litellm[mcp]==1.104.0'
+      - run: bun run build
       - run: bun scripts/remote-converter-smoke.ts
       - name: Verify compiled Node JWT authentication and scoped uploads
         run: bun scripts/jwt-http-smoke.ts
@@ -66,13 +81,34 @@ jobs:
           NODE_OPTIONS: --throw-deprecation
       - name: Verify LiteLLM 1.104 anonymous health session
         run: |
-          python -m pip install 'litellm[mcp]==1.104.0'
           python scripts/litellm-health-smoke.py
           python -O scripts/litellm-health-smoke.py
       - name: Verify LiteLLM health smoke rejects 403, 500, timeout and unexpected success
         run: python -O scripts/litellm_health_smoke_test.py
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      # The container smokes run under Bun and Node on the runner; Python is only needed inside the image.
+      - uses: jdx/mise-action@v5
+        with:
+          install_args: bun node
+      - run: bun install --frozen-lockfile --ignore-scripts
+      # Layers are cached between runs (a PR reads its own cache and main's).
+      - uses: docker/setup-buildx-action@v4
       - name: Build the remote image on Node 24
-        run: docker build -f Dockerfile.remote --build-arg NODE_IMAGE=node:24-bookworm-slim -t markdownify-remote:ci .
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Dockerfile.remote
+          build-args: NODE_IMAGE=node:24-bookworm-slim
+          tags: markdownify-remote:ci
+          load: true
+          push: false
+          provenance: false
+          cache-from: type=gha,scope=remote-image
+          cache-to: type=gha,mode=max,scope=remote-image
       - name: Check the image's Node version and shared libraries
         shell: bash
         run: |
@@ -133,6 +169,24 @@ jobs:
           MCP_TOKEN="$(jq -r .a <<<"$MD_TEST_AGENT_KEYS")" CONVERSION_DEADLINE_MS=120000 \
             bun examples/upload-and-convert.ts src/sample-data/test.pdf "$example_output"
           grep -q 'Test PDF content' "$example_output"
+  remote:
+    if: always()
+    needs: [tests, smokes, image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require tests, smokes and image to have passed
+        shell: bash
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "tests, smokes, image: $RESULTS"
+          for result in $RESULTS; do
+            if [ "$result" != success ]; then
+              echo "::error::A required job did not succeed ($RESULTS)"
+              exit 1
+            fi
+          done
   stdio-and-compose:
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -161,7 +215,20 @@ jobs:
             echo "Validating $file"
             docker compose -f "$file" config -q
           done
-      - name: Build stdio image and convert a PDF over stdio
+      # Built here with cached layers; the smoke script then uses the image as is (SKIP_BUILD).
+      - uses: docker/setup-buildx-action@v4
+      - name: Build the stdio image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          tags: markdownify-mcp:ci
+          load: true
+          push: false
+          provenance: false
+          cache-from: type=gha,scope=stdio-image
+          cache-to: type=gha,mode=max,scope=stdio-image
+      - name: Convert a PDF over stdio in the stdio image
         run: bash scripts/docker-smoke-test.sh
         env:
           IMAGE: markdownify-mcp:ci
+          SKIP_BUILD: "1"

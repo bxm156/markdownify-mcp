@@ -107,7 +107,7 @@ jobs:
             org.opencontainers.image.title=Markdownify remote MCP
             org.opencontainers.image.description=Authenticated temporary uploads and isolated agent Markdown conversion jobs
             org.opencontainers.image.licenses=MIT
-      # Bun, Node and Python at the versions in mise.toml.
+      # Bun, Node, Python and uv at the versions in mise.toml.
       - uses: jdx/mise-action@v5
       # Parity with remote-mvp.yml. Before the image is pushed, this job repeats the source checks that are
       # cheap or that exercise what ships: typecheck, MD_* docs check, assert guard, bash -n and shellcheck,
@@ -125,15 +125,12 @@ jobs:
           bun install --frozen-lockfile --ignore-scripts
           bun run typecheck
           bun scripts/check-env-docs.ts
-          bun run build:remote
-          bun test src/remote
-          python -m pip install 'markitdown[pdf,docx,xlsx,pptx]==0.1.5'
+          uv pip install --system 'markitdown[pdf,docx,xlsx,pptx]==0.1.5' 'litellm[mcp]==1.104.0'
           bun run build
           MD_TEST_NETWORK=1 bun test
           bun scripts/remote-converter-smoke.ts
           bun scripts/jwt-http-smoke.ts
           NODE_OPTIONS=--throw-deprecation bun scripts/jwt-http-smoke.ts
-          python -m pip install 'litellm[mcp]==1.104.0'
           python scripts/litellm-health-smoke.py
       - name: Reject assert statements in Python scripts (python -O strips them)
         run: |

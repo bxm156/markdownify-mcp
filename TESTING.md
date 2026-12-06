@@ -217,21 +217,24 @@ Run it when `docs/`, `mkdocs.yml`, `mkdocs_hooks.py`, `README.md`, `SKILL.md`, `
 
 | Workflow | Trigger | Commands |
 | --- | --- | --- |
-| Remote MVP (`remote-mvp.yml`), job `remote` (required status check) | every push, PR; Node 24 | Node 24 check; `bun install --frozen-lockfile --ignore-scripts`; `bun run typecheck`; bare-assert grep; `bun run build:remote`; `bun test src/remote`; pip `markitdown[pdf,docx,xlsx,pptx]==0.1.5`; `bun run build`; `MD_TEST_NETWORK=1 bun test`; fixture test (plain and `-O`); converter and JWT smokes, JWT again with `NODE_OPTIONS=--throw-deprecation`; LiteLLM smoke (plain and `-O`) and `-O` negative test; `docker build -f Dockerfile.remote --build-arg NODE_IMAGE=node:24-bookworm-slim`; image `node -p process.version` and `ldd` check; container + `wait-for-container.sh` + `remote-http-smoke.ts` + example; registry container + `multitenant-http-smoke.ts` + example |
-| Remote MVP, job `stdio-and-compose` | every push, PR | `bash -n`; `shellcheck -x`; `docker-smoke-test.test.sh`; `docker compose config -q` x3; `docker-smoke-test.sh` |
-| Cross-platform (`cross-platform.yml`) | every push, PR; macOS + Windows | markitdown 0.1.5 on PATH; `bun run typecheck`; `bun test src/utils.test.ts src/Markdownify.test.ts src/download.test.ts src/server.test.ts src/tools.test.ts` |
+| Remote MVP (`remote-mvp.yml`), job `tests` | PRs and `main`; Node 24 | Node 24 check; `bun install --frozen-lockfile --ignore-scripts`; `bun run typecheck`; `bun scripts/check-env-docs.ts`; assert guard; `uv pip install --system` markitdown 0.1.5; `bun run build`; `MD_TEST_NETWORK=1 bun test`; fixture generator test (also `-O`) |
+| Remote MVP, job `smokes` | PRs and `main` | build; markitdown and LiteLLM via uv; `remote-converter-smoke.ts`; `jwt-http-smoke.ts` (also with `--throw-deprecation`); LiteLLM health smoke (also `-O`) and its negative-path test |
+| Remote MVP, job `image` | PRs and `main` | `Dockerfile.remote` built with cached layers; the image's Node 24 and `ldd` checks; single-key and three-agent container smokes with `examples/upload-and-convert.ts` |
+| Remote MVP, job `remote` (required status check) | after the three jobs above | passes only if `tests`, `smokes` and `image` all succeeded |
+| Remote MVP, job `stdio-and-compose` | PRs and `main` | `bash -n`; `shellcheck -x`; `docker-smoke-test.test.sh`; `docker compose config -q` x3; stdio image built with cached layers, then `docker-smoke-test.sh` with `SKIP_BUILD=1` |
+| Cross-platform (`cross-platform.yml`) | PRs and `main`; macOS | markitdown 0.1.5 on PATH; `bun run typecheck`; `bun test src/utils.test.ts src/Markdownify.test.ts src/download.test.ts src/server.test.ts src/tools.test.ts` |
 | Docs (`docs.yml`) | PRs and `main` pushes touching doc paths | `pip install -r docs/requirements.txt`; `python mkdocs_hooks.py`; `mkdocs build --strict`; deploys Pages from `main` |
-| Docker Hub publication (`docker-publish.yml`) | push to `main`, manual | typecheck, both builds, `bun test src/remote`, `bun test` (no `MD_TEST_NETWORK`), converter/JWT (also `--throw-deprecation`)/LiteLLM smokes, shellcheck, `docker-smoke-test.test.sh`, fixture test; builds the image, checks its Node 24 and `ldd`, tests it with three agents, then pushes |
+| Docker Hub publication (`docker-publish.yml`) | push to `main`, manual | typecheck, build, `MD_TEST_NETWORK=1 bun test`, converter/JWT (also `--throw-deprecation`)/LiteLLM smokes, shellcheck, `docker-smoke-test.test.sh`, fixture test; builds the image, checks its Node 24 and `ldd`, tests it with three agents, then pushes |
 
-All jobs take Bun 1.4.2, Node 24 and Python 3.12 from `mise.toml` through `jdx/mise-action`. Node: 24 everywhere (publication, Cross-platform and Remote MVP's `remote` job; its `stdio-and-compose` job needs no Node).
+All jobs take Bun 1.4.2, Node 24, Python 3.12 and uv from `mise.toml` through `jdx/mise-action`; Python packages are installed with `uv pip install --system`. Remote MVP and Cross-platform run for pull requests and for `main` only (a branch without a PR gets no run), and a newer commit on a PR cancels the older run.
 
 ## Timing (observed 2026-12-06, Linux, as root, `.venv` present)
 
-- `bun test`: 678 tests in 35 files, 674 pass, 4 skip, 36-41 s.
+- `bun test`: 678 tests in 35 files, 674 pass, 4 skip, about 28 s (with `dist/` already built).
 - `bun test src/remote`: 304 tests in 27 files, 1 skip, 17-19 s.
 - `MD_TEST_NETWORK=1 bun test src/Markdownify.test.ts -t fromRepo`: 21 tests (3 of them clone), ~10 s (network bound).
-- Slowest files: `src/Markdownify.test.ts` ~14 s (real markitdown), `src/remote/cleanup.test.ts` ~6 s (runs
-  `bun run build:remote`, then `node`), `src/download.test.ts` ~4 s, `src/remote/index.test.ts` ~4 s.
+- Slowest files: `src/Markdownify.test.ts` ~9 s (real markitdown), `src/remote/index.test.ts` ~4 s, `src/download.test.ts` ~4 s, `src/remote/cleanup.test.ts` ~3 s
+  (it runs `bun run build:remote` first only when `dist/remote` is missing or older than `src/`).
   Everything else is under ~1 s.
 - `bun run typecheck` ~4 s; each build ~3 s.
 

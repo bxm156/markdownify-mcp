@@ -9,7 +9,7 @@ docs/CLAUDE.md and .github/workflows/CLAUDE.md. How to run every kind of test: T
 One npm package (`mcp-markdownify-server`), two separate servers:
 
 - **Local stdio MCP server**: `src/*.ts` -> `dist/index.js`. Fork of upstream
-  `zcaceres/markdownify-mcp`; 11 tools (local paths, URLs, git repos). Runs on macOS, Linux and Windows.
+  `zcaceres/markdownify-mcp`; 11 tools (local paths, URLs, git repos). Runs on macOS and Linux.
 - **Remote HTTP MCP service**: `src/remote/` -> `dist/remote/index.js`. Streamable HTTP at `/mcp`,
   authenticated uploads, async per-agent jobs, quotas, audit, `/livez` `/readyz`. Linux only, shipped as
   the container image built from `Dockerfile.remote` (Docker Hub `bryanmarty/markdownify-mcp`).
@@ -20,7 +20,7 @@ python-pptx), run as a subprocess. `resolveMarkitdownPath` (`src/utils.ts`, shar
 
 ## Toolchain
 
-- **`mise.toml`** pins Bun, Node and Python for local work (`mise install`) and for CI (`jdx/mise-action`).
+- **`mise.toml`** pins Bun, Node, Python and uv for local work (`mise install`) and for CI (`jdx/mise-action`).
 - **Bun 1.4.2** for install, build, test and scripts. Never npm, pnpm or yarn; do not add other lockfiles.
 - **Node 24** is the production runtime of the remote server (image `node:24-bookworm-slim` via the
   `NODE_IMAGE` build arg, `@types/node ^24`) and the only supported one: `engines.node` is `>=24.2` (so
@@ -86,11 +86,12 @@ NO_MKDOCS_2_WARNING=true /tmp/mkdocs-venv/bin/mkdocs build --strict -d /tmp/site
 
 ## Platform policy
 
-- The stdio server supports Windows: keep its win32 paths (`.venv/Scripts`, `path.delimiter`, no `O_NOFOLLOW`)
-  working; `.github/workflows/cross-platform.yml` tests it on macOS and Windows.
+- The stdio server is supported on macOS and Linux; `.github/workflows/cross-platform.yml` tests it on macOS.
+  Windows is not supported and not tested in CI. Its code paths (`setup.bat`, `.venv/Scripts`, `taskkill`,
+  no `O_NOFOLLOW`) are still there, unverified: do not spend effort on them, and do not break them on purpose.
 - The remote server is Linux-only. It refuses to start on win32 (`WINDOWS_UNSUPPORTED_MESSAGE` in
   `src/remote/config.ts`, used by `index.ts` and `purge-owner.ts`). Do not add win32 code under `src/remote/`
-  and do not run remote tests on Windows or macOS runners.
+  and do not run remote tests on macOS runners.
 
 ## Where things live
 
@@ -111,8 +112,9 @@ NO_MKDOCS_2_WARNING=true /tmp/mkdocs-venv/bin/mkdocs build --strict -d /tmp/site
 ## Git workflow
 
 - PRs target `main`. Do not push or commit unless asked.
-- CI on every push and PR: **Remote MVP** (`remote-mvp.yml`: Linux, full tests, smokes, Docker builds and
-  container checks) and **Cross-platform** (`cross-platform.yml`: stdio tests on macOS and Windows).
+- CI on every PR and on `main`: **Remote MVP** (`remote-mvp.yml`: Linux; parallel jobs for the full tests, the smokes and the
+  image with its container checks, gated by the required job `remote`) and **Cross-platform** (`cross-platform.yml`: stdio tests on macOS).
+  A branch without a PR gets no CI run.
   **Docs** (`docs.yml`) runs on doc-related paths and deploys GitHub Pages from `main` (Pages source: GitHub Actions).
   **Docker Hub publication** (`docker-publish.yml`) runs on `main` and on `vX.Y.Z` tags: re-tests, then pushes
   `latest` and `sha-<SHA>` (main) or `X.Y.Z`, `X.Y`, `X` (tags; the image tag `latest` follows main only), and a tag

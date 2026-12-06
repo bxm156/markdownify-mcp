@@ -15,7 +15,7 @@ Operator tools, CI fixtures and smoke tests for the remote server. Run everythin
 
 **check-env-docs.ts**. Cross-checks every `MD_*` name in non-test `src/remote/*.ts` against the variable table in `docs/REMOTE.md`, and every `MD_*` name and `process.env.NAME` read (assignments excluded) in non-test `src/*.ts` against README.md's "Stdio environment variables" table; lists the missing ones and exits 1, else prints both counts. Needs only Bun. `bun scripts/check-env-docs.ts`. CI: remote-mvp.yml and docker-publish.yml, right after the typecheck.
 
-**docker-smoke-test.sh** (+ `docker-smoke-test.test.sh`). DOCKER REQUIRED for the script: builds the stdio `Dockerfile`, mounts `src/sample-data`, converts `test.pdf` via `pdf-to-markdown` over stdio, expects "Test PDF content". Env: `IMAGE` (default `markdownify-mcp:smoke`), `SMOKE_TIMEOUT` (default 60 s).
+**docker-smoke-test.sh** (+ `docker-smoke-test.test.sh`). DOCKER REQUIRED for the script: builds the stdio `Dockerfile` (or, with `SKIP_BUILD=1`, uses the existing `$IMAGE`, as CI does after its cached build), mounts `src/sample-data`, converts `test.pdf` via `pdf-to-markdown` over stdio, expects "Test PDF content". Env: `IMAGE` (default `markdownify-mcp:smoke`), `SMOKE_TIMEOUT` (default 60 s).
 `bash scripts/docker-smoke-test.sh`. The test file needs no Docker (sources the script, tests `wait_for_response`): `bash scripts/docker-smoke-test.test.sh`. CI: remote-mvp.yml job `stdio-and-compose` (script with `IMAGE=markdownify-mcp:ci`, test file); docker-publish.yml runs the test file only.
 
 **wait-for-container.sh**. DOCKER REQUIRED. Polls `<base>/readyz` and `docker inspect` health until both pass; on failure dumps health and logs, exit 1.

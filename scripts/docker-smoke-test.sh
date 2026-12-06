@@ -7,6 +7,7 @@
 #
 # Usage: scripts/docker-smoke-test.sh   (no arguments; needs Docker)
 # Env:   IMAGE          tag to build and run (default markdownify-mcp:smoke)
+#        SKIP_BUILD     1 = do not build; run the existing image $IMAGE (CI builds it with cached layers)
 #        SMOKE_TIMEOUT  seconds to wait for the tools/call answer (default 60)
 # Exit:  0 on PASS; 1 on a missing fixture, a failed build, no answer in
 #        time, a container that exits first, an isError result, or output
@@ -73,11 +74,19 @@ main() {
   # shellcheck disable=SC2064 # expand now: both values are fixed for this run
   trap "docker rm -f '$container' >/dev/null 2>&1 || true; rm -rf '$tmp'" EXIT
 
-  echo "==> building $image"
-  if ! docker build -t "$image" . >"$tmp/build.log" 2>&1; then
-    cat "$tmp/build.log" >&2
-    echo "FAIL: docker build failed" >&2
-    exit 1
+  if [[ "${SKIP_BUILD:-0}" == 1 ]]; then
+    echo "==> using existing image $image (SKIP_BUILD=1)"
+    if ! docker image inspect "$image" >/dev/null 2>&1; then
+      echo "FAIL: SKIP_BUILD=1 but image $image does not exist" >&2
+      exit 1
+    fi
+  else
+    echo "==> building $image"
+    if ! docker build -t "$image" . >"$tmp/build.log" 2>&1; then
+      cat "$tmp/build.log" >&2
+      echo "FAIL: docker build failed" >&2
+      exit 1
+    fi
   fi
 
   echo "==> running pdf-to-markdown via stdio (waiting up to ${response_timeout}s for id 2)"

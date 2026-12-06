@@ -1,10 +1,11 @@
 # CLAUDE.md (.github/workflows/)
 
 Guidance for agents editing CI. GitHub only runs `*.yml`/`*.yaml` here; this
-file is documentation. `mise.toml` at the repository root pins Bun 1.4.2, Node 24 and Python 3.12 for
+file is documentation. `mise.toml` at the repository root pins Bun 1.4.2, Node 24, Python 3.12 and uv for
 every workflow: each job that needs them runs `jdx/mise-action@v5` once (docs.yml with `install_args: python`),
-which installs them, caches them and puts their bin directories on PATH, so `pip`-installed tools
-(`markitdown`, `mkdocs`) are found too. Do not add `setup-bun`, `setup-node` or `setup-python` steps.
+which installs them, caches them and puts their bin directories on PATH, so installed Python tools
+(`markitdown`, `mkdocs`) are found too. Python packages are installed with `uv pip install --system ...` (several times
+faster than pip; docs.yml still uses pip). Do not add `setup-bun`, `setup-node`, `setup-python` or `setup-uv` steps.
 Also pinned everywhere:
 markitdown 0.1.5 (`markitdown[pdf,docx,xlsx,pptx]==0.1.5`), LiteLLM 1.104.0
 (`litellm[mcp]==1.104.0`). `Dockerfile.remote` takes the Node image from
@@ -23,36 +24,43 @@ workflows use `permissions: contents: read` unless stated.
 
 ## remote-mvp.yml ("Remote MVP")
 
-Triggers: every `push` and `pull_request`. No secrets.
+Triggers: `pull_request` and `push` to `main` (a push to a PR branch would otherwise run everything twice; a
+branch without a PR gets no run). Concurrency group per workflow and ref; a newer PR commit cancels the older
+run, runs on `main` are never cancelled. No secrets. Jobs `tests`, `smokes` and `image` run in parallel so the
+required check takes as long as the slowest of them, not their sum.
 
-- Job `remote` (15 min, Node 24; the one required status check for branch protection): first checks that
-  `node --version` on PATH is 24.x (Node-only tests would otherwise skip
-  silently); `bun install --frozen-lockfile --ignore-scripts`;
-  `bun run typecheck` (tests, scripts, examples); `bun scripts/check-env-docs.ts`
-  (every `MD_*` in `src/remote` is in the `docs/REMOTE.md` table, and every `MD_*` or `process.env` read in `src/*.ts` is in the README's "Stdio environment variables" table); an `ast`-based guard that
-  fails on any `assert` statement in `scripts/*.py` and `mkdocs_hooks.py` (`python -O`
-  strips them, use `raise`);
-  `bun run build:remote`; `bun test src/remote`; install markitdown; `bun run
-  build`; full `bun test` with `MD_TEST_NETWORK=1`; fixture generator test
-  (`create_remote_fixtures_test.py`, also under `-O`); `remote-converter-smoke.ts`
-  and `jwt-http-smoke.ts` against the compiled Node server, then the JWT smoke again
-  with `NODE_OPTIONS=--throw-deprecation` (inherited by the spawned server); LiteLLM 1.104
-  anonymous health smoke (`litellm-health-smoke.py`, also under `-O`) and
-  `litellm_health_smoke_test.py` under `-O` (rejects 403, 500, timeout,
-  unexpected success). Then `docker build -f Dockerfile.remote --build-arg
-  NODE_IMAGE=node:24-bookworm-slim`, a check that `node -p process.version` in the
-  image is 24.x and `ldd /usr/local/bin/node` has no `not found`, and two
-  containers: single-key (`remote-http-smoke.ts` plus `examples/upload-and-convert.ts`
-  on `src/sample-data/test.pdf`) and a disposable three-agent registry
-  (`create-test-agent-registry.ts`, `multitenant-http-smoke.ts`, the example as agent "a").
-  Each container waits with `scripts/wait-for-container.sh <name>`, which needs
-  `/readyz` 200 and Docker HEALTHCHECK `healthy` (90 s default; dumps health log
-  and container logs on failure). Containers are removed by an `EXIT` trap.
-- Job `stdio-and-compose` (25 min): `bash -n` on `scripts/*.sh` and `setup.sh`;
-  `shellcheck -x`; `scripts/docker-smoke-test.test.sh` (no Docker needed);
-  `docker compose config -q` for compose.remote/multitenant/jwt using copies of
-  `.env.*.example` and a placeholder `secrets/agents.json`; then
-  `scripts/docker-smoke-test.sh` (builds the stdio `Dockerfile`, converts a PDF over stdio).
+- Job `tests` (15 min): checks that `node --version` on PATH is 24.x (Node-only tests would otherwise skip
+  silently); `bun install --frozen-lockfile --ignore-scripts`; `bun run typecheck` (tests, scripts, examples);
+  `bun scripts/check-env-docs.ts` (every `MD_*` in `src/remote` is in the `docs/REMOTE.md` table, and every
+  `MD_*` or `process.env` read in `src/*.ts` is in the README's "Stdio environment variables" table); an
+  `ast`-based guard that fails on any `assert` statement in `scripts/*.py` and `mkdocs_hooks.py` (`python -O`
+  strips them, use `raise`); markitdown; `bun run build`; full `bun test` with `MD_TEST_NETWORK=1` (once: it
+  includes `src/remote`); the fixture generator test (`create_remote_fixtures_test.py`, also under `-O`).
+- Job `smokes` (15 min): build, markitdown and LiteLLM in one `uv pip install`, then `remote-converter-smoke.ts`
+  and `jwt-http-smoke.ts` against the compiled Node server, the JWT smoke again with
+  `NODE_OPTIONS=--throw-deprecation` (inherited by the spawned server), the LiteLLM 1.104 anonymous health smoke
+  (`litellm-health-smoke.py`, also under `-O`) and `litellm_health_smoke_test.py` under `-O` (rejects 403, 500,
+  timeout, unexpected success).
+- Job `image` (15 min; mise installs only Bun and Node): `docker/build-push-action@v7` builds `Dockerfile.remote`
+  (`NODE_IMAGE=node:24-bookworm-slim`, `load: true`, tag `markdownify-remote:ci`) with the GitHub Actions layer
+  cache (`type=gha`, scope `remote-image`, `mode=max`); then a check that `node -p process.version` in the image
+  is 24.x and `ldd /usr/local/bin/node` has no `not found`, and two containers: single-key
+  (`remote-http-smoke.ts` plus `examples/upload-and-convert.ts` on `src/sample-data/test.pdf`) and a disposable
+  three-agent registry (`create-test-agent-registry.ts`, `multitenant-http-smoke.ts`, the example as agent "a").
+  Each container waits with `scripts/wait-for-container.sh <name>`, which needs `/readyz` 200 and Docker
+  HEALTHCHECK `healthy` (90 s default; dumps health log and container logs on failure). Containers are removed
+  by an `EXIT` trap.
+- Job `remote` (`needs: [tests, smokes, image]`, `if: always()`): the one required status check for branch
+  protection. It fails unless all three results are `success`, so a skipped or cancelled job cannot pass the
+  gate. Keep the name; add a new required job to its `needs`.
+- Job `stdio-and-compose` (25 min, not required): `bash -n` on `scripts/*.sh` and `setup.sh`; `shellcheck -x`;
+  `scripts/docker-smoke-test.test.sh` (no Docker needed); `docker compose config -q` for
+  compose.remote/multitenant/jwt using copies of `.env.*.example` and a placeholder `secrets/agents.json`; then
+  the stdio `Dockerfile` built with the layer cache (scope `stdio-image`) and `scripts/docker-smoke-test.sh`
+  with `SKIP_BUILD=1`, which converts a PDF over stdio in that image.
+
+The layer cache is an optimisation only: a cold cache rebuilds everything. A PR reads and writes its own cache
+and reads `main`'s. `docker-publish.yml` builds without it, so a published image never comes from cached layers.
 
 ## docker-publish.yml ("Docker Hub publication")
 
@@ -78,7 +86,7 @@ checks need main and the earlier tags).
   explicitly because the generated ones would replace `Dockerfile.remote`'s.
 
 - Re-runs the cheap or image-relevant source checks (typecheck, env docs check,
-  assert guard, build, `MD_TEST_NETWORK=1 bun test`, converter/JWT/LiteLLM smokes
+  assert guard, build, `MD_TEST_NETWORK=1 bun test` (once; markitdown and LiteLLM installed with uv), converter/JWT/LiteLLM smokes
   (JWT also with `NODE_OPTIONS=--throw-deprecation`),
   `bash -n`, shellcheck, the stdio smoke's Docker-free test, fixture test, `docker compose config -q`
   for the three compose files). It relies on remote-mvp.yml for `docker-smoke-test.sh`
@@ -144,22 +152,22 @@ checkout/setup-python majors as the other workflows.
 
 ## cross-platform.yml ("Cross-platform")
 
-Triggers: every `push` and `pull_request`. Matrix `macos-latest`,
-`windows-latest`, `fail-fast: false`, 20 min. Installs real markitdown so
-converter tests run instead of skipping, checks `markitdown` and
-`Bun.which('markitdown')` resolve on PATH, then `bun run typecheck`, `bun run build`
-(so the platform-neutral chmod step runs on Windows) and the stdio tests only, which
-is every file in `src/*.test.ts`: `utils`, `Markdownify`, `download`, `server`,
-`tools`, `index`, `proxyWarning`.
+Triggers: `pull_request` and `push` to `main`, same concurrency rule as Remote MVP. One job on `macos-latest`
+(20 min, not required). Windows is no longer tested: it is not a supported platform. Installs real markitdown
+so converter tests run instead of skipping, checks `markitdown` and `Bun.which('markitdown')` resolve on PATH,
+then `bun run typecheck`, `bun run build` and the stdio tests only, which is every file in `src/*.test.ts`:
+`utils`, `Markdownify`, `download`, `server`, `tools`, `index`, `proxyWarning`.
 Remote tests (`src/remote`) are deliberately excluded: the remote server is Linux-only.
 
 ## Rules
 
 - Validate YAML locally: `uv run --no-project --with pyyaml python -c "import sys,yaml; [yaml.safe_load(open(f)) for f in sys.argv[1:]]" .github/workflows/*.yml`.
 - Keep LF line endings. Use `bun`, never npm/pnpm/yarn, in steps.
-- Do not add Windows (or macOS) runners for remote tests.
+- Do not add Windows runners, or macOS runners for remote tests.
 - `docker-publish.yml` repeats most `remote-mvp.yml` checks before the push; when
   you add a check that should gate publishing, add it to both.
+- CI time: the required path is `max(tests, smokes, image)` plus the `remote` gate. Put a new step in the job
+  that has the tools it needs and the most slack, and never run a suite twice.
 - A new script used in CI that affects docs (linked or documented) must also be
   added to the `paths:` filter in `docs.yml` (both `pull_request` and `push`).
 - Docker steps cannot run in the Claude cloud container. Say so in the PR

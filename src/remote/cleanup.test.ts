@@ -420,7 +420,14 @@ const node = Bun.which("node"), root = path.resolve(import.meta.dir, "../..");
 // Hold an ephemeral port until just before the first spawn to narrow the window in which another process could take it.
 const reservePort = () => new Promise<{ port: number; release: () => Promise<void> }>((resolve, reject) => { const server = net.createServer(); server.once("error", reject); server.listen(0, "127.0.0.1", () => resolve({ port: (server.address() as net.AddressInfo).port, release: () => new Promise<void>(done => server.close(() => done())) })); });
 describe.skipIf(!node)("compiled entry points under node", () => {
-  beforeAll(() => { const build = spawnSync(process.execPath, ["run", "build:remote"], { cwd: root, encoding: "utf8" }); if (build.status !== 0) throw new Error(`build failed: ${build.stdout}${build.stderr}`); }, 60_000);
+  // Build only when dist/remote is missing or older than a source file: CI and the pre-commit checklist have already built.
+  beforeAll(async () => {
+    const sourceDir = path.join(root, "src"), sources = (await fs.readdir(sourceDir, { recursive: true })).filter(name => name.endsWith(".ts") && !name.endsWith(".test.ts"));
+    const newestSource = Math.max(...await Promise.all(sources.map(async name => (await fs.stat(path.join(sourceDir, name))).mtimeMs)));
+    const built = await Promise.all(["index.js", "purge-owner.js"].map(name => fs.stat(path.join(root, "dist/remote", name)).then(stat => stat.mtimeMs, () => 0)));
+    if (Math.min(...built) > newestSource) return;
+    const build = spawnSync(process.execPath, ["run", "build:remote"], { cwd: root, encoding: "utf8" }); if (build.status !== 0) throw new Error(`build failed: ${build.stdout}${build.stderr}`);
+  }, 60_000);
 
   test("purge CLI reports usage, refusals and unreadable manifests, and follows symlinks to itself and the data directory", async () => {
     const cli = (...args: string[]) => spawnSync(node!, [path.join(root, "dist/remote/purge-owner.js"), ...args], { encoding: "utf8" });

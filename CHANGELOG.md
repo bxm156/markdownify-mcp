@@ -8,6 +8,11 @@ for each release tag `vX.Y.Z`; `latest` follows `main`.
 
 ## [Unreleased]
 
+### Changed
+
+- Windows is no longer a supported or tested platform for the stdio server; `setup.bat` and the Windows code
+  paths remain as they are. macOS and Linux are supported.
+
 ## [1.2.0] - 2026-12-02
 
 First release of this fork (`bxm156/markdownify-mcp`) since upstream 1.1.0. It adds the remote HTTP MCP
