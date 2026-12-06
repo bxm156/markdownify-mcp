@@ -43,7 +43,7 @@ matrix over both supported architectures (`ubuntu-latest` = amd64, `ubuntu-24.04
   `scripts/docker-smoke-test.test.sh` (no Docker needed); `docker compose config -q` for
   compose.remote/multitenant/jwt using copies of `.env.*.example` and a placeholder `secrets/agents.json`.
 
-In the Actions UI the jobs appear as `checks / tests` and so on.
+In the Actions UI the jobs appear as `checks / tests (ubuntu-latest)` and so on.
 
 ## remote-mvp.yml ("Remote MVP")
 
@@ -52,25 +52,14 @@ branch without a PR gets no run). Concurrency group per workflow and ref with `c
 newer commit on the same PR or on `main` cancels the older run. No secrets.
 
 - Job `checks`: calls `checks.yml`.
-- Job `image` (15 min; same amd64/arm64 matrix; mise installs only Bun and Node), in parallel with `checks`: `docker/build-push-action@v7`
-  builds `Dockerfile.remote` (`NODE_IMAGE=node:24-bookworm-slim`, `load: true`, tag `markdownify-remote:ci`) with
-  the GitHub Actions layer cache (`type=gha`, scope `remote-image-<arch>`, `mode=max`); then a check that
-  `node -p process.version` in the image is 24.x and `ldd /usr/local/bin/node` has no `not found`, and two
-  containers: single-key (`remote-http-smoke.ts` plus `examples/upload-and-convert.ts` on
-  `src/sample-data/test.pdf`) and a disposable three-agent registry (`create-test-agent-registry.ts`,
-  `multitenant-http-smoke.ts`, the example as agent "a"). Each container waits with
-  `scripts/wait-for-container.sh <name>`, which needs `/readyz` 200 and Docker HEALTHCHECK `healthy` (90 s
-  default; dumps health log and container logs on failure). Containers are removed by an `EXIT` trap.
-- Job `remote` (`needs: [checks, image]`, `if: always()`): the one required status check for branch
-  protection. It fails unless both results are `success`, so a skipped or cancelled job cannot pass the gate.
-  A cancelled (superseded) run therefore shows a red `remote` on the old commit; that is expected. Keep the
-  name; add a new required job to its `needs`.
-- Job `stdio-image` (25 min, not required): the stdio `Dockerfile` built with the layer cache (scope
-  `stdio-image`), then `scripts/docker-smoke-test.sh` with `SKIP_BUILD=1`, which converts a PDF over stdio in
-  that image.
+- Job `remote` (`needs: [checks]`, `if: always()`): the one required status check for branch protection. It
+  fails unless the result is `success`, so a skipped or cancelled job cannot pass the gate. A cancelled
+  (superseded) run therefore shows a red `remote` on the old commit; that is expected. Keep the name; add a new
+  required job to its `needs`.
 
-The layer cache is an optimisation only: a cold cache rebuilds everything. A PR reads and writes its own cache
-and reads `main`'s. `docker-publish.yml` builds without it, so a published image never comes from cached layers.
+No image is built for a pull request or for `main`. Both Dockerfiles are built and their containers tested only
+by `docker-publish.yml`, for a release tag, so a Dockerfile or entrypoint mistake shows up at release time:
+fix it on `main` and tag a new patch version.
 
 ## docker-publish.yml ("Docker Hub publication")
 
@@ -80,7 +69,7 @@ publishes nothing and does not start this workflow (remote-mvp.yml tests `main`)
 Concurrency group `dockerhub-publish`, never cancelled, with
 `queue: max` so a pending release-tag run is not replaced by a newer one. Jobs in order:
 `validate` (5 min, checkout with `fetch-depth: 0`: the tag checks need main and the earlier tags), `checks`
-(calls `checks.yml`), `publish` (20 min) and `release` (5 min).
+(calls `checks.yml`), `publish` (20 min) and `release` (5 min), plus `stdio-image` on the side.
 
 - Job `validate`, step "Validate the release tag" (`id: release`), runs before the tests so a wrong tag fails
   fast; its results are job outputs. The run fails unless the tag is exactly
@@ -104,8 +93,11 @@ Concurrency group `dockerhub-publish`, never cancelled, with
   disposable agents: the multitenant smoke, then `examples/upload-and-convert.ts` as
   agent "a" under Bun, under Node (`--experimental-strip-types`) and the compiled
   `examples/upload-and-convert.js` inside the image (`--network container:<name>`),
-  the same three runs as remote-mvp.yml's single-key step. The single-key container smoke and the stdio image
-  run only in remote-mvp.yml.
+  after a single-key container (`remote-http-smoke.ts` and the same three example runs). Each container waits
+  with `scripts/wait-for-container.sh <name>` (`/readyz` 200 and Docker HEALTHCHECK `healthy`, 90 s default) and
+  is removed by an `EXIT` trap.
+- Job `stdio-image` (`needs: validate`, 25 min, does not gate the release): `scripts/docker-smoke-test.sh`
+  builds the unpublished stdio `Dockerfile` and converts a PDF over stdio. It is the only place that image is built.
 - A "Check publication configuration" step sets `ready=true` only if secrets
   `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` exist, `IMAGE_NAME` is valid
   (`bryanmarty/markdownify-mcp`). Otherwise it reports a skip in the step summary and stays green.
@@ -161,7 +153,7 @@ checkout/setup-python majors as the other workflows.
 - Keep LF line endings. Use `bun`, never npm/pnpm/yarn, in steps.
 - Linux runners only (amd64 and arm64): no Windows or macOS jobs.
 - A check that should gate both pull requests and releases goes in `checks.yml`, once.
-- CI time: the required path is `max(tests, smokes, lint, image)` plus the `remote` gate. Put a new step in the job
+- CI time: the required path is `max(tests, smokes, lint)` plus the `remote` gate. Do not add image builds to it. Put a new step in the job
   that has the tools it needs and the most slack, and never run a suite twice.
 - A new script used in CI that affects docs (linked or documented) must also be
   added to the `paths:` filter in `docs.yml` (both `pull_request` and `push`).

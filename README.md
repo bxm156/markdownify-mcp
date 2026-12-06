@@ -357,7 +357,7 @@ bun test src/remote
 
 Root `bun test` runs both the stdio and remote suites (stdio tests that run the real converter are skipped when `markitdown` is not installed). The tests that clone real GitHub repositories are skipped unless `MD_TEST_NETWORK` is exactly `1`; any other value (including `0` or `false`) leaves them skipped.
 
-CI tests every PR and `main`, including real PDF/Office conversions, Docker builds and three-agent isolation. Publication tests the image before pushing it to Docker Hub: each release tag `vX.Y.Z` as `X.Y.Z`, `X.Y`, `X` and `latest` (the newest release). A push to `main` publishes nothing. See [containers](docs/CONTAINERS.md), [validation history](docs/MULTITENANT-VALIDATION.md) and [milestones](PLAN.md).
+CI tests every PR and `main`, including real PDF/Office conversions. Images are built only for a release: publication builds the image, tests it (single-key and three-agent isolation) and then pushes it to Docker Hub: each release tag `vX.Y.Z` as `X.Y.Z`, `X.Y`, `X` and `latest` (the newest release). A push to `main` publishes nothing. See [containers](docs/CONTAINERS.md), [validation history](docs/MULTITENANT-VALIDATION.md) and [milestones](PLAN.md).
 
 The upstream local stdio entry point remains `dist/index.js` (`bun start`) with local-path and web conversion tools. It is separate from the remote `dist/remote/index.js` service and its seven remote tools. Local mode needs its own Python/dependency setup; the original `Dockerfile` builds stdio mode, while `Dockerfile.remote` builds the service documented here.
 

@@ -218,14 +218,12 @@ Run it when `docs/`, `mkdocs.yml`, `mkdocs_hooks.py`, `README.md`, `SKILL.md`, `
 | --- | --- | --- |
 | Checks (`checks.yml`, called by Remote MVP and by publication), job `tests` | PRs and `main`; Node 24 | Node 24 check; `bun install --frozen-lockfile --ignore-scripts`; `bun run typecheck`; `bun scripts/check-env-docs.ts`; assert guard; `uv pip install --system` markitdown 0.1.5; `bun run build`; `MD_TEST_NETWORK=1 bun test`; fixture generator test (also `-O`) |
 | Checks, job `smokes` | PRs and `main` | build; markitdown and LiteLLM via uv; `remote-converter-smoke.ts`; `jwt-http-smoke.ts` (also with `--throw-deprecation`); LiteLLM health smoke (also `-O`) and its negative-path test |
-| Remote MVP (`remote-mvp.yml`), job `image` | PRs and `main` | `Dockerfile.remote` built with cached layers; the image's Node 24 and `ldd` checks; single-key and three-agent container smokes with `examples/upload-and-convert.ts` |
-| Remote MVP, job `remote` (required status check) | after `checks` and `image` | passes only if both succeeded |
+| Remote MVP (`remote-mvp.yml`), job `remote` (required status check) | PRs and `main`, after Checks | passes only if every Checks job succeeded |
 | Checks, job `lint` | PRs and `main` | `bash -n`; `shellcheck -x`; `docker-smoke-test.test.sh`; `docker compose config -q` x3 |
-| Remote MVP, job `stdio-image` | PRs and `main` | stdio image built with cached layers, then `docker-smoke-test.sh` with `SKIP_BUILD=1` |
 | Docs (`docs.yml`) | PRs and `main` pushes touching doc paths | `pip install -r docs/requirements.txt`; `python mkdocs_hooks.py`; `mkdocs build --strict`; deploys Pages from `main` |
-| Docker Hub publication (`docker-publish.yml`) | release tags `vX.Y.Z`, manual | validates the tag; runs `checks.yml`; builds the image, checks its Node 24 and `ldd`, tests it with three agents and the upload example; pushes it and creates the GitHub Release |
+| Docker Hub publication (`docker-publish.yml`) | release tags `vX.Y.Z`, manual | validates the tag; runs `checks.yml`; builds the remote image, checks its Node 24 and `ldd`, tests it single-key and with three agents plus the upload example; pushes it and creates the GitHub Release. Also builds the stdio image and runs `docker-smoke-test.sh`. The only workflow that builds images. |
 
-All jobs take Bun 1.4.2, Node 24, Python 3.12 and uv from `mise.toml` through `jdx/mise-action`; Python packages are installed with `uv pip install --system`. Remote MVP runs for pull requests and for `main` only (a branch without a PR gets no run), and a newer commit cancels the older run. All CI is on Linux; tests, smokes and the remote image run on both amd64 and arm64.
+All jobs take Bun 1.4.2, Node 24, Python 3.12 and uv from `mise.toml` through `jdx/mise-action`; Python packages are installed with `uv pip install --system`. Remote MVP runs for pull requests and for `main` only (a branch without a PR gets no run), and a newer commit cancels the older run. All CI is on Linux; tests and smokes run on both amd64 and arm64.
 
 ## Timing
 

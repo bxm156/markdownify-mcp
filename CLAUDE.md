@@ -85,8 +85,8 @@ NO_MKDOCS_2_WARNING=true /tmp/mkdocs-venv/bin/mkdocs build --strict -d /tmp/site
 
 ## Platform policy
 
-- Linux is the only supported and tested platform, for both servers, on amd64 and arm64 (CI runs the tests,
-  the smokes and the remote image build on both; the published image is still `linux/amd64` only). People on macOS or Windows run the
+- Linux is the only supported and tested platform, for both servers, on amd64 and arm64 (CI runs the tests
+  and the smokes on both; the published image is `linux/amd64` only). People on macOS or Windows run the
   container images with Docker. The stdio server will probably still run natively on macOS (its code is POSIX,
   with a fallback where `/proc` is missing), but nothing tests that. There is no Windows code: do not add
   `win32` branches, `.bat` files or macOS/Windows runners.
@@ -112,8 +112,8 @@ NO_MKDOCS_2_WARNING=true /tmp/mkdocs-venv/bin/mkdocs build --strict -d /tmp/site
 ## Git workflow
 
 - PRs target `main`. Do not push or commit unless asked.
-- CI on every PR and on `main`: **Remote MVP** (`remote-mvp.yml`: Linux; parallel jobs for the full tests, the smokes and the
-  image with its container checks, gated by the required job `remote`). Its source checks live in the reusable `checks.yml`, which the publication workflow also calls.
+- CI on every PR and on `main`: **Remote MVP** (`remote-mvp.yml`: Linux; parallel jobs for the full tests, the smokes and
+  lint, gated by the required job `remote`; no image is built). Its source checks live in the reusable `checks.yml`, which the publication workflow also calls.
   A branch without a PR gets no CI run.
   **Docs** (`docs.yml`) runs on doc-related paths and deploys GitHub Pages from `main` (Pages source: GitHub Actions).
   **Docker Hub publication** (`docker-publish.yml`) runs on `vX.Y.Z` tags only (a push to `main` publishes nothing): re-tests, then pushes
@@ -122,8 +122,9 @@ NO_MKDOCS_2_WARNING=true /tmp/mkdocs-venv/bin/mkdocs build --strict -d /tmp/site
 - Releasing: bump `package.json` `version`, move `[Unreleased]` in `CHANGELOG.md` into a dated `[X.Y.Z]` section,
   merge, then `git tag vX.Y.Z && git push origin vX.Y.Z`. The workflow refuses a tag that does not match
   `package.json` or is not on `main`. Details: .github/workflows/CLAUDE.md "Releasing".
-- Docker is not available in the Claude cloud container: Docker and compose steps are verified by CI only.
-  Say so in the PR description when you change them.
+- Images are built and container-tested only by the release workflow, for a `vX.Y.Z` tag. Docker is not available
+  in the Claude cloud container either, so a Dockerfile, entrypoint or container-smoke change is unverified until
+  the next release: say so in the PR description.
 
 ## Before you finish
 

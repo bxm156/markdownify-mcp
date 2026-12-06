@@ -12,138 +12,27 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  # `checks` (tests, smokes and lint, shared with docker-publish.yml) and `image` run in parallel; `remote` at
-  # the end is the single required status check and passes only when both did. Node 24 is the only supported
-  # runtime (engines.node >=24.2) and the image default, so no job has a Node matrix.
+  # The source checks (tests, smokes and lint, shared with docker-publish.yml). No image is built here: images
+  # are built and tested only for a release tag, in docker-publish.yml.
   checks:
     uses: ./.github/workflows/checks.yml
-  image:
-    # Both supported architectures.
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [ubuntu-latest, ubuntu-24.04-arm]
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v5
-      # The container smokes run under Bun and Node on the runner; Python is only needed inside the image.
-      - uses: jdx/mise-action@v5
-        with:
-          install_args: bun node
-      - run: bun install --frozen-lockfile --ignore-scripts
-      # Layers are cached between runs (a PR reads its own cache and main's).
-      - uses: docker/setup-buildx-action@v4
-      - name: Build the remote image on Node 24
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: Dockerfile.remote
-          build-args: NODE_IMAGE=node:24-bookworm-slim
-          tags: markdownify-remote:ci
-          load: true
-          push: false
-          provenance: false
-          cache-from: type=gha,scope=remote-image-${{ runner.arch }}
-          cache-to: type=gha,mode=max,scope=remote-image-${{ runner.arch }}
-      - name: Check the image's Node version and shared libraries
-        shell: bash
-        run: |
-          set -euo pipefail
-          version="$(docker run --rm --entrypoint node markdownify-remote:ci -p process.version)"
-          echo "image node $version"
-          case "$version" in
-            "v24."*) ;;
-            *) echo "::error::Image runs Node $version, expected 24.x"; exit 1 ;;
-          esac
-          # node is copied from the node image into the python runtime image: every library must resolve there.
-          libs="$(docker run --rm --entrypoint ldd markdownify-remote:ci /usr/local/bin/node)"
-          echo "$libs"
-          if grep -q 'not found' <<<"$libs"; then
-            echo "::error::node in the runtime image has unresolved shared libraries"
-            exit 1
-          fi
-      - name: Verify container HTTP upload workflow
-        shell: bash
-        run: |
-          set -euo pipefail
-          export MD_API_KEY="$(openssl rand -hex 32)"
-          echo "::add-mask::$MD_API_KEY"
-          trap 'docker rm -f -v markdownify-ci >/dev/null 2>&1 || true' EXIT
-          docker run -d --name markdownify-ci -p 127.0.0.1:8000:8000 \
-            -e MD_API_KEY -e MD_PUBLIC_BASE_URL=http://localhost:8000 markdownify-remote:ci
-          bash scripts/wait-for-container.sh markdownify-ci
-          MCP_TOKEN="$MD_API_KEY" bun scripts/remote-http-smoke.ts
-          # The documented streaming helper (also shipped in the image) against the same container.
-          example_output="$RUNNER_TEMP/upload-and-convert.md"
-          MCP_TOKEN="$MD_API_KEY" CONVERSION_DEADLINE_MS=120000 \
-            bun examples/upload-and-convert.ts src/sample-data/test.pdf "$example_output"
-          grep -q 'Test PDF content' "$example_output"
-          # The same helper under plain Node (no Bun, no src/), then the compiled copy inside the image.
-          node_output="$RUNNER_TEMP/upload-and-convert-node.md"
-          MCP_TOKEN="$MD_API_KEY" CONVERSION_DEADLINE_MS=120000 \
-            node --experimental-strip-types --no-warnings examples/upload-and-convert.ts src/sample-data/test.pdf "$node_output"
-          grep -q 'Test PDF content' "$node_output"
-          docker run --rm --network container:markdownify-ci -e MCP_TOKEN="$MD_API_KEY" -e CONVERSION_DEADLINE_MS=120000 \
-            -v "$PWD/src/sample-data:/in:ro" markdownify-remote:ci \
-            sh -c 'node examples/upload-and-convert.js /in/test.pdf /tmp/image-example.md && grep -q "Test PDF content" /tmp/image-example.md'
-      - name: Prepare disposable agent registry
-        run: bun scripts/create-test-agent-registry.ts "$RUNNER_TEMP/markdownify-agents.json" "$GITHUB_ENV"
-      - name: Verify container agent isolation
-        shell: bash
-        run: |
-          set -euo pipefail
-          trap 'docker rm -f -v markdownify-agents-ci >/dev/null 2>&1 || true' EXIT
-          docker run -d --name markdownify-agents-ci -p 127.0.0.1:8000:8000 \
-            -v "$RUNNER_TEMP/markdownify-agents.json:/run/markdownify-agents.json:ro" \
-            -e MD_AUTH_FILE=/run/markdownify-agents.json \
-            -e MD_PUBLIC_BASE_URL=http://localhost:8000 markdownify-remote:ci
-          bash scripts/wait-for-container.sh markdownify-agents-ci
-          bun scripts/multitenant-http-smoke.ts
-          # The documented streaming helper against the same multitenant container, as agent "a".
-          # MD_TEST_AGENT_KEYS (JSON, masked) was exported by the registry step through GITHUB_ENV.
-          example_output="$RUNNER_TEMP/multitenant-upload-and-convert.md"
-          MCP_TOKEN="$(jq -r .a <<<"$MD_TEST_AGENT_KEYS")" CONVERSION_DEADLINE_MS=120000 \
-            bun examples/upload-and-convert.ts src/sample-data/test.pdf "$example_output"
-          grep -q 'Test PDF content' "$example_output"
+  # The single required status check. Node 24 is the only supported runtime (engines.node >=24.2), so no job
+  # has a Node matrix.
   remote:
     if: always()
-    needs: [checks, image]
+    needs: [checks]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require checks and image to have passed
+      - name: Require the checks to have passed
         shell: bash
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
-          echo "checks, image: $RESULTS"
+          echo "checks: $RESULTS"
           for result in $RESULTS; do
             if [ "$result" != success ]; then
               echo "::error::A required job did not succeed ($RESULTS)"
               exit 1
             fi
           done
-  # Not required: the stdio image is not published.
-  stdio-image:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v5
-      # Built here with cached layers; the smoke script then uses the image as is (SKIP_BUILD).
-      - uses: docker/setup-buildx-action@v4
-      - name: Build the stdio image
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          tags: markdownify-mcp:ci
-          load: true
-          push: false
-          provenance: false
-          cache-from: type=gha,scope=stdio-image
-          cache-to: type=gha,mode=max,scope=stdio-image
-      - name: Convert a PDF over stdio in the stdio image
-        run: bash scripts/docker-smoke-test.sh
-        env:
-          IMAGE: markdownify-mcp:ci
-          SKIP_BUILD: "1"

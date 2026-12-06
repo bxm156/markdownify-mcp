@@ -52,7 +52,7 @@ A release run refuses a tag that is not exactly `vX.Y.Z` that differs from `v` p
 
 Missing secrets leave the validation green and explicitly report that publication was skipped. A failing check stops publication. Concurrent publication runs are serialized. PR validation remains in the separate Remote MVP workflow; untrusted PRs do not receive Docker Hub secrets.
 
-The current workflow publishes only `linux/amd64`. CI builds and tests the image on `linux/arm64` as well, but no ARM image is published. For fully reproducible selection pin the digest of a release (`bryanmarty/markdownify-mcp:1.2.0@sha256:...`): version tags identify the tested source, but Docker Hub tags can be overwritten by operators. For example:
+The current workflow publishes only `linux/amd64`; it makes no claim about tested ARM images. For fully reproducible selection pin the digest of a release (`bryanmarty/markdownify-mcp:1.2.0@sha256:...`): version tags identify the tested source, but Docker Hub tags can be overwritten by operators. For example:
 
 ```sh
 docker pull bryanmarty/markdownify-mcp:1.2.0
