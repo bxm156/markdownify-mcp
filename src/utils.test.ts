@@ -36,10 +36,6 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 
-// Symlink, FIFO and device-node tests need POSIX semantics. On Windows
-// creating a symlink needs a privilege, there is no O_NOFOLLOW, and a
-// directory that holds an open file cannot be renamed.
-const posixOnly = test.skipIf(process.platform === "win32");
 
 describe("expandHome", () => {
   test("expands ~/path to home directory", () => {
@@ -674,13 +670,9 @@ describe("resolveMarkitdownPath", () => {
   test("uses project venv when present", () => {
     delete process.env.MARKITDOWN_PATH;
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "mdfy-"));
-    const isWin = process.platform === "win32";
-    const binDir = path.join(tmp, ".venv", isWin ? "Scripts" : "bin");
+    const binDir = path.join(tmp, ".venv", "bin");
     fs.mkdirSync(binDir, { recursive: true });
-    const expected = path.join(
-      binDir,
-      `markitdown${isWin ? ".exe" : ""}`,
-    );
+    const expected = path.join(binDir, "markitdown");
     fs.writeFileSync(expected, "");
     try {
       expect(resolveMarkitdownPath(tmp)).toBe(expected);
@@ -838,7 +830,7 @@ describe("getAllowedPaths / assertPathAllowed", () => {
     expect(() => assertPathAllowed("/etc/passwd")).not.toThrow();
   });
 
-  describe.skipIf(process.platform === "win32")("with symlinks", () => {
+  describe("with symlinks", () => {
     let tmp: string;
     let allowedDir: string;
     let outsideDir: string;
@@ -940,7 +932,7 @@ describe("opened-file validation", () => {
 
   for (const useProcFd of [false, true]) {
     const run = useProcFd ? test.skipIf(process.platform !== "linux") : test;
-    const runPosix = useProcFd ? run : posixOnly;
+    const runPosix = useProcFd ? run : test;
     const label = useProcFd ? "/proc/self/fd" : "dev/ino fallback";
 
     run(`${label}: returns the real path of an unchanged file`, async () => {
@@ -971,14 +963,14 @@ describe("opened-file validation", () => {
 
   test("dev/ino fallback: a path that names a different file is refused", async () => {
     // Platform-neutral form of a swap: the handle is one file, the path now
-    // names another. Runs on Windows too, where the swap tests are skipped.
+    // names another.
     const other = path.join(outsideDir, "sub", "doc.txt");
     await expect(
       withOpened((h, st) => resolveOpenedFile(h, other, st, { useProcFd: false })),
     ).rejects.toThrow("changed while it was being opened");
   });
 
-  posixOnly("dev/ino fallback: an ancestor swapped for a symlink outside is caught", async () => {
+  test("dev/ino fallback: an ancestor swapped for a symlink outside is caught", async () => {
     const handle = await fs.promises.open(path.join(outsideDir, "sub", "doc.txt"), "r");
     try {
       // The handle points outside; the path now resolves outside too, so the
@@ -1042,7 +1034,7 @@ describe("opened-file validation", () => {
       );
     });
 
-    posixOnly(`openLocalFile ${mode} an allowlist never opens a FIFO or device node`, async () => {
+    test(`openLocalFile ${mode} an allowlist never opens a FIFO or device node`, async () => {
       setMode();
       const fifo = path.join(allowedDir, "pipe.txt");
       execFileSync("mkfifo", [fifo]);

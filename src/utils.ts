@@ -37,18 +37,12 @@ export function expandHome(filepath: string): string {
 
 /**
  * The markitdown executable to run: MARKITDOWN_PATH if set, else the
- * project's own `.venv` (created by setup.sh / setup.bat at install), else the
+ * project's own `.venv` (created by setup.sh at install), else the
  * bare name, which execFile looks up on PATH.
  */
 export function resolveMarkitdownPath(projectRoot: string): string {
   if (process.env.MARKITDOWN_PATH) return process.env.MARKITDOWN_PATH;
-  const isWin = process.platform === "win32";
-  const venvBin = path.join(
-    projectRoot,
-    ".venv",
-    isWin ? "Scripts" : "bin",
-    `markitdown${isWin ? ".exe" : ""}`,
-  );
+  const venvBin = path.join(projectRoot, ".venv", "bin", "markitdown");
   if (fs.existsSync(venvBin)) return venvBin;
   return "markitdown";
 }

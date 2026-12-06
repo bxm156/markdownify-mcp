@@ -12,8 +12,9 @@ for each release tag `vX.Y.Z`; `latest` is the newest release.
 
 - Container images are published for releases only. `latest` is now the newest release instead of the newest
   `main` commit, and per-commit `sha-<commit>` tags are no longer pushed.
-- Windows is no longer a supported or tested platform for the stdio server; `setup.bat` and the Windows code
-  paths remain as they are. macOS and Linux are supported.
+- Linux is now the only supported and tested platform for the stdio server. The Windows code (`setup.bat`,
+  the `.venv\Scripts` lookup, `taskkill`) is removed, and macOS is no longer tested; on either, run the
+  container image.
 
 ## [1.2.0] - 2026-12-02
 

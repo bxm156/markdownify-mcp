@@ -12,7 +12,6 @@ import {
 import {
   Markdownify,
   MarkdownResult,
-  _processKillTestHooks,
   killActiveTools,
   killProcessTree,
 } from "./Markdownify";
@@ -42,7 +41,7 @@ let tempDir: string;
 const networkTest = test.skipIf(process.env.MD_TEST_NETWORK !== "1");
 
 // Tests that need the real converter are skipped where markitdown is not
-// installed (the macOS and Windows CI jobs). Only the executable's presence
+// installed. Only the executable's presence
 // is checked: starting Python just to ask its version takes seconds.
 const markitdownBin = resolveMarkitdownPath(path.resolve(__dirname, ".."));
 const hasMarkitdown = path.isAbsolute(markitdownBin)
@@ -50,10 +49,6 @@ const hasMarkitdown = path.isAbsolute(markitdownBin)
   : Bun.which(markitdownBin) !== null;
 const converterTest = test.skipIf(!hasMarkitdown);
 
-// Symlink and FIFO tests need POSIX semantics: on Windows creating a symlink
-// needs a privilege, there is no O_NOFOLLOW, and a directory that holds an
-// open file cannot be renamed.
-const posixOnly = test.skipIf(process.platform === "win32");
 
 beforeAll(() => {
   // Ensure the sample data directory exists
@@ -406,11 +401,7 @@ test("Markdownify.toMarkdown's missing-markitdown hint names the platform's pip 
     expect(error).toBeInstanceOf(Error);
     const message = (error as Error).message;
     expect(message).toContain('"markitdown[all]==0.1.5"');
-    if (process.platform === "win32") {
-      expect(message).toContain(".venv\\Scripts\\pip install");
-    } else {
-      expect(message).toContain("python3 -m venv .venv && .venv/bin/pip install");
-    }
+    expect(message).toContain("python3 -m venv .venv && .venv/bin/pip install");
   } finally {
     if (saved === undefined) delete process.env.MARKITDOWN_PATH;
     else process.env.MARKITDOWN_PATH = saved;
@@ -433,7 +424,7 @@ test("Markdownify.toMarkdown error messages have a single prefix", async () => {
 });
 
 // Stub executables are shell scripts, so these tests need POSIX.
-describe.skipIf(process.platform === "win32")("external tool stubs", () => {
+describe("external tool stubs", () => {
   const savedEnv = {
     MARKITDOWN_PATH: process.env.MARKITDOWN_PATH,
     REPOMIX_PATH: process.env.REPOMIX_PATH,
@@ -729,61 +720,15 @@ describe.skipIf(process.platform === "win32")("external tool stubs", () => {
   });
 });
 
-// The Windows branch of killProcessTree (taskkill /T /F) cannot run on the
-// Linux and macOS hosts, so it is driven through _processKillTestHooks with a
-// fake taskkill and a fake child.
-describe("killProcessTree on win32", () => {
-  afterEach(() => {
-    delete _processKillTestHooks.platform;
-    delete _processKillTestHooks.taskkill;
-  });
-
-  function fakeChild(pid: number | undefined) {
-    const kill = mock((_signal?: NodeJS.Signals | number) => true);
-    return { child: { pid, kill } as any, kill };
-  }
-
-  test("kills the tree with taskkill /T /F and nothing else when it succeeds", () => {
-    const taskkill = mock((_args: string[]) => true);
-    Object.assign(_processKillTestHooks, { platform: "win32", taskkill });
-    const { child, kill } = fakeChild(4242);
-    killProcessTree(child);
-    expect(taskkill.mock.calls).toEqual([[["/T", "/F", "/PID", "4242"]]]);
-    expect(kill).not.toHaveBeenCalled();
-  });
-
-  test("falls back to killing the direct child when taskkill fails", () => {
-    const taskkill = mock((_args: string[]) => false);
-    Object.assign(_processKillTestHooks, { platform: "win32", taskkill });
-    const { child, kill } = fakeChild(4242);
-    killProcessTree(child);
-    expect(taskkill).toHaveBeenCalledTimes(1);
-    expect(kill.mock.calls).toEqual([["SIGKILL"]]);
-  });
-
-  test("falls back to killing the direct child when taskkill throws", () => {
-    const taskkill = mock((_args: string[]): boolean => {
-      throw Object.assign(new Error("spawnSync taskkill.exe ENOENT"), { code: "ENOENT" });
-    });
-    Object.assign(_processKillTestHooks, { platform: "win32", taskkill });
-    const { child, kill } = fakeChild(4242);
-    killProcessTree(child);
-    expect(kill.mock.calls).toEqual([["SIGKILL"]]);
-  });
-
+describe("killProcessTree", () => {
   test("a child that never got a pid is only kill()ed", () => {
-    const taskkill = mock((_args: string[]) => true);
-    Object.assign(_processKillTestHooks, { platform: "win32", taskkill });
-    const { child, kill } = fakeChild(undefined);
-    killProcessTree(child);
-    expect(taskkill).not.toHaveBeenCalled();
+    const kill = mock((_signal?: NodeJS.Signals | number) => true);
+    killProcessTree({ pid: undefined, kill } as any);
     expect(kill.mock.calls).toEqual([["SIGKILL"]]);
   });
 
-  // The real runner, where no taskkill.exe exists: spawnSync fails, so the
-  // direct child must still be killed.
-  test.skipIf(process.platform === "win32")("a missing taskkill.exe still kills the direct child", async () => {
-    _processKillTestHooks.platform = "win32";
+  test("falls back to killing the direct child when it leads no process group", async () => {
+    // Not detached, so there is no group with the child's pid to signal.
     const child = spawn("sleep", ["30"], { stdio: "ignore" });
     const exited = new Promise((resolve) => child.once("exit", (_code, signal) => resolve(signal)));
     try {
@@ -1106,7 +1051,7 @@ describe("Markdownify local files", () => {
     expect(listStaged()).toEqual([]);
   }, 30_000);
 
-  posixOnly("still accepts a symlink that resolves inside the allowed directory", async () => {
+  test("still accepts a symlink that resolves inside the allowed directory", async () => {
     const alias = path.join(allowedDir, "alias.txt");
     fs.symlinkSync(path.join(allowedDir, "sub", "doc.txt"), alias);
     const result = await Markdownify.toMarkdown({ filePath: alias });
@@ -1114,7 +1059,7 @@ describe("Markdownify local files", () => {
     expect(listStaged()).toEqual([]);
   }, 30_000);
 
-  posixOnly("final component swapped for a symlink after validation is refused", async () => {
+  test("final component swapped for a symlink after validation is refused", async () => {
     const target = path.join(allowedDir, "sub", "doc.txt");
     let gateReached = false;
     _fileAccessTestHooks.afterValidate = () => {
@@ -1132,7 +1077,7 @@ describe("Markdownify local files", () => {
     expect(listStaged()).toEqual([]);
   });
 
-  posixOnly("ancestor directory swapped for a symlink after validation is refused", async () => {
+  test("ancestor directory swapped for a symlink after validation is refused", async () => {
     const target = path.join(allowedDir, "sub", "doc.txt");
     let gateReached = false;
     _fileAccessTestHooks.afterValidate = () => {
@@ -1150,7 +1095,7 @@ describe("Markdownify local files", () => {
     expect(listStaged()).toEqual([]);
   });
 
-  posixOnly("swaps after the opened file is validated cannot change the bytes converted", async () => {
+  test("swaps after the opened file is validated cannot change the bytes converted", async () => {
     const target = path.join(allowedDir, "sub", "doc.txt");
     _fileAccessTestHooks.afterOpen = () => {
       // Swap both the ancestor and the final component before any byte is read.
@@ -1199,7 +1144,7 @@ describe("Markdownify local files", () => {
   ] as const;
 
   for (const [mode, setMode] of modes) {
-    posixOnly(`refuses a FIFO or device node ${mode} without opening it`, async () => {
+    test(`refuses a FIFO or device node ${mode} without opening it`, async () => {
       const fifo = path.join(allowedDir, "pipe.txt");
       const fifoMd = path.join(allowedDir, "pipe.md");
       execFileSync("mkfifo", [fifo]);
@@ -1314,7 +1259,7 @@ describe("Markdownify local files", () => {
       expect(result.text).toBe("# Allowed notes");
     });
 
-    posixOnly("refuses an ancestor swapped for a symlink after validation", async () => {
+    test("refuses an ancestor swapped for a symlink after validation", async () => {
       fs.writeFileSync(path.join(allowedDir, "sub", "notes.md"), "# Allowed");
       fs.writeFileSync(path.join(outsideDir, "sub", "notes.md"), SECRET);
       _fileAccessTestHooks.afterValidate = () => {
@@ -1326,7 +1271,7 @@ describe("Markdownify local files", () => {
       ).rejects.toThrow("outside the allowed directories");
     });
 
-    posixOnly("refuses a final component swapped for a symlink after validation", async () => {
+    test("refuses a final component swapped for a symlink after validation", async () => {
       const md = path.join(allowedDir, "notes.md");
       fs.writeFileSync(md, "# Allowed");
       fs.writeFileSync(path.join(outsideDir, "secret.md"), SECRET);

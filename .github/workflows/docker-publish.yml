@@ -18,23 +18,22 @@ concurrency:
   cancel-in-progress: false
   queue: max
 jobs:
-  test-and-publish:
+  # Runs before any test, so a wrong tag fails in seconds.
+  validate:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 5
     outputs:
-      published: ${{ steps.push.outputs.published }}
       version: ${{ steps.release.outputs.version }}
-      # Tag names without the image name: a job output that contains a secret's value (the Docker Hub user
-      # name is the image's namespace) is dropped by the runner.
-      tag_names: ${{ steps.meta.outputs.tag-names }}
+      newest_minor: ${{ steps.release.outputs.newest_minor }}
+      newest_major: ${{ steps.release.outputs.newest_major }}
+      newest: ${{ steps.release.outputs.newest }}
     steps:
       # Full history and all tags: the release check below needs main and the earlier release tags.
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      # Runs before any test, so a wrong tag fails in seconds. Nothing is pushed here. The tag must be vX.Y.Z,
-      # match package.json, have a CHANGELOG.md section and point at a commit on main. It then reports whether
+      # Nothing is pushed here. The tag must be vX.Y.Z, match package.json, have a CHANGELOG.md section and point at a commit on main. It then reports whether
       # X.Y.Z is the newest release in its minor series, in its major series and overall (among the vX.Y.Z
       # tags on main), which decides the floating tags below.
       - name: Validate the release tag
@@ -85,11 +84,28 @@ jobs:
             echo "newest_major=$(newest "$major\.")"
             echo "newest=$(newest)"
           } >> "$GITHUB_OUTPUT"
+  # The same source checks as every pull request (tests, smokes, lint), on the tagged commit.
+  checks:
+    needs: validate
+    uses: ./.github/workflows/checks.yml
+  # Builds the image, tests that exact image, then pushes it.
+  publish:
+    needs: [validate, checks]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      published: ${{ steps.push.outputs.published }}
+      # Tag names without the image name: a job output that contains a secret's value (the Docker Hub user
+      # name is the image's namespace) is dropped by the runner.
+      tag_names: ${{ steps.meta.outputs.tag-names }}
+    steps:
+      - uses: actions/checkout@v5
       # Image tags and OCI labels from the release tag:
       #   vX.Y.Z  -> X.Y.Z, [X.Y], [X], [latest]        (version label X.Y.Z)
-      # X.Y, X and latest are added only when the step above found X.Y.Z to be the newest release of its minor
-      # series, of its major series and overall, so a patch for an older line never moves them backwards. Title, description and license repeat Dockerfile.remote's labels,
-      # which the generated ones would otherwise replace with the repository's name and description.
+      # X.Y, X and latest are added only when the validate job found X.Y.Z to be the newest release of its minor
+      # series, of its major series and overall, so a patch for an older line never moves them backwards.
+      # Title, description and license repeat Dockerfile.remote's labels, which the generated ones would
+      # otherwise replace with the repository's name and description.
       - name: Resolve image tags and labels
         id: meta
         uses: docker/metadata-action@v6
@@ -98,79 +114,18 @@ jobs:
           flavor: latest=false
           tags: |
             type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}},enable=${{ steps.release.outputs.newest_minor == 'true' }}
-            type=semver,pattern={{major}},enable=${{ steps.release.outputs.newest_major == 'true' }}
-            type=raw,value=latest,enable=${{ steps.release.outputs.newest == 'true' }}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ needs.validate.outputs.newest_minor == 'true' }}
+            type=semver,pattern={{major}},enable=${{ needs.validate.outputs.newest_major == 'true' }}
+            type=raw,value=latest,enable=${{ needs.validate.outputs.newest == 'true' }}
           labels: |
             org.opencontainers.image.title=Markdownify remote MCP
             org.opencontainers.image.description=Authenticated temporary uploads and isolated agent Markdown conversion jobs
             org.opencontainers.image.licenses=MIT
-      # Bun, Node, Python and uv at the versions in mise.toml.
+      # The container smokes run under Bun and Node on the runner; Python is only needed inside the image.
       - uses: jdx/mise-action@v5
-      # Parity with remote-mvp.yml. Before the image is pushed, this job repeats the source checks that are
-      # cheap or that exercise what ships: typecheck, MD_* docs check, assert guard, bash -n and shellcheck,
-      # remote and full tests (MD_TEST_NETWORK=1), the converter, JWT (also with --throw-deprecation) and LiteLLM
-      # anonymous-health smokes, the fixture generator test, the stdio smoke's response-waiting test, compose file
-      # validation, the candidate image's Node version and shared libraries, and the candidate image with three
-      # isolated agents plus the upload-and-convert example.
-      # It relies on remote-mvp.yml (which runs on the same commit) for the heavier or less relevant checks:
-      # scripts/docker-smoke-test.sh (a second image build of the stdio Dockerfile, which is not published),
-      # the single-key container smoke, and the LiteLLM -O run and negative-path harness (extra pip install and
-      # server spawns for regressions in the test code, not in the image). Add a check to both files if it
-      # should gate publishing.
-      - name: Build and test source
-        run: |
-          bun install --frozen-lockfile --ignore-scripts
-          bun run typecheck
-          bun scripts/check-env-docs.ts
-          uv pip install --system 'markitdown[pdf,docx,xlsx,pptx]==0.1.5' 'litellm[mcp]==1.104.0'
-          bun run build
-          MD_TEST_NETWORK=1 bun test
-          bun scripts/remote-converter-smoke.ts
-          bun scripts/jwt-http-smoke.ts
-          NODE_OPTIONS=--throw-deprecation bun scripts/jwt-http-smoke.ts
-          python scripts/litellm-health-smoke.py
-      - name: Reject assert statements in Python scripts (python -O strips them)
-        run: |
-          # Same check as remote-mvp.yml: parses each file, so the word in comments and strings is not flagged.
-          python - scripts/*.py mkdocs_hooks.py <<'PY'
-          import ast, sys
-          found = [f"{path}:{node.lineno}" for path in sys.argv[1:]
-                   for node in ast.walk(ast.parse(open(path, encoding="utf-8").read(), path))
-                   if isinstance(node, ast.Assert)]
-          for place in found:
-              print(f"::error file={place.split(':')[0]},line={place.split(':')[1]}::Use an explicit raise instead of assert (python -O strips it)")
-          sys.exit(1 if found else 0)
-          PY
-      - name: Check shell script syntax
-        shell: bash
-        run: for f in scripts/*.sh setup.sh; do bash -n "$f"; done
-      - name: Lint shell scripts with shellcheck
-        shell: bash
-        run: shellcheck -x scripts/*.sh setup.sh
-      - name: Test the stdio smoke test's response waiting (no Docker needed)
-        run: bash scripts/docker-smoke-test.test.sh
-      - name: Test the Office fixture generator (real DOCX, XLSX and PPTX files)
-        run: |
-          python scripts/create_remote_fixtures_test.py
-          python -O scripts/create_remote_fixtures_test.py
-      - name: Validate compose files
-        shell: bash
-        run: |
-          set -euo pipefail
-          # Same setup as remote-mvp.yml: Compose resolves env_file and bind sources, so use the documented
-          # examples and a placeholder registry. .dockerignore keeps .env.* and secrets out of image builds.
-          cp .env.remote.example .env.remote
-          cp .env.multitenant.example .env.multitenant
-          cp .env.jwt.example .env.jwt
-          mkdir -p secrets
-          printf '{"credentials":[]}\n' > secrets/agents.json
-          for file in compose.remote.yaml compose.multitenant.yaml compose.jwt.yaml; do
-            echo "Validating $file"
-            docker compose -f "$file" config -q
-          done
-          # Remove the placeholders so the build context for the image stays as it was.
-          rm -rf .env.remote .env.multitenant .env.jwt secrets
+        with:
+          install_args: bun node
+      - run: bun install --frozen-lockfile --ignore-scripts
       - uses: docker/setup-buildx-action@v4
       # The candidate carries its local test name and every Docker Hub tag, so the push step below pushes the
       # image that was tested, without a rebuild.
@@ -275,8 +230,8 @@ jobs:
   # GitHub Release for a vX.Y.Z tag, after its image was tested and pushed. Separate job so only it gets
   # contents: write. Notes are the tag's section of CHANGELOG.md; a missing section fails the job.
   release:
-    needs: test-and-publish
-    if: startsWith(github.ref, 'refs/tags/v') && needs.test-and-publish.outputs.published == 'true'
+    needs: [validate, publish]
+    if: startsWith(github.ref, 'refs/tags/v') && needs.publish.outputs.published == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -292,7 +247,7 @@ jobs:
         id: newest
         shell: bash
         env:
-          VERSION: ${{ needs.test-and-publish.outputs.version }}
+          VERSION: ${{ needs.validate.outputs.version }}
         run: |
           set -euo pipefail
           highest="$(git tag --merged origin/main --list 'v*.*.*' \
@@ -303,10 +258,10 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.test-and-publish.outputs.version }}
+          VERSION: ${{ needs.validate.outputs.version }}
           NEWEST: ${{ steps.newest.outputs.newest }}
           HUB_IMAGE: ${{ env.IMAGE_NAME }}
-          TAG_NAMES: ${{ needs.test-and-publish.outputs.tag_names }}
+          TAG_NAMES: ${{ needs.publish.outputs.tag_names }}
         run: |
           set -euo pipefail
           tag="v$VERSION"
