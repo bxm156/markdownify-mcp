@@ -5,6 +5,7 @@ on:
       - docs/**
       - mkdocs.yml
       - mkdocs_hooks.py
+      - mise.toml
       - README.md
       - SKILL.md
       - PLAN.md
@@ -26,6 +27,7 @@ on:
       - docs/**
       - mkdocs.yml
       - mkdocs_hooks.py
+      - mise.toml
       - README.md
       - SKILL.md
       - PLAN.md
@@ -53,11 +55,10 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      # Only Python is needed to build the site.
+      - uses: jdx/mise-action@v5
         with:
-          python-version: '3.12'
-          cache: pip
-          cache-dependency-path: docs/requirements.txt
+          install_args: python
       - run: python -m pip install -r docs/requirements.txt
       - name: Self-check the link rewriting hook
         run: python mkdocs_hooks.py

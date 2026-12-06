@@ -243,8 +243,9 @@ describe("data-directory lock", () => {
       failWith = "ENOSPC"; const before = failures;
       await waitFor(() => failures >= before + 5, { label: "a second run of failures", timeoutMs: 15_000 });
       expect(events()).toEqual([{ event: "lock_heartbeat_failed", code: "EIO" }, { event: "lock_heartbeat_failed", code: "ENOSPC" }]);
-      // A failed rewrite never leaves its temporary behind.
-      expect(await strays(directory)).toEqual([]);
+      // A failed rewrite never leaves its temporary behind. Heartbeats are still running, and a beat in flight has
+      // its temporary on disk for a moment, so wait for a moment with none: a leaked one would never go away.
+      await waitFor(async () => (await strays(directory)).length === 0, { label: "no lock temporaries left behind" });
     } finally { rename.mockRestore(); }
   });
 

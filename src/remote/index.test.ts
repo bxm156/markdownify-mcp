@@ -238,7 +238,8 @@ describe("remote entry point", () => {
   test.concurrent("a SIGKILLed server's lock is reclaimed once stale, so a restart recovers without manual removal, and the old holder would be fenced", withScope(async scope => {
     const scratch = await scope.tempDir("markdownify-index-scratch-"), dataDir = await scope.tempDir("markdownify-index-"), lock = path.join(dataDir, ".lock");
     const { script, pidFile } = await scope.hangingConverter(scratch);
-    const env = { MD_LOCK_STALE_AFTER_MS: "15000" };
+    // A 200 ms heartbeat allows a 3 s reclaim threshold (at least three heartbeats) and fences within a beat.
+    const env = { MD_LOCK_HEARTBEAT_MS: "200", MD_LOCK_STALE_AFTER_MS: "3000" };
     const first = scope.start({ port: await freePort(), dataDir, converter: script, env });
     await ready(first);
     const id = await startRunningJob(first, pidFile);
@@ -249,10 +250,12 @@ describe("remote entry point", () => {
     expect((await terminated(disabled)).code).toBe(1);
     expect(disabled.output().stderr).toContain("Automatic reclaim is disabled (MD_LOCK_STALE_AFTER_MS=0)");
     expect(disabled.output().stderr).toContain("remove MD_DATA_DIR/.lock");
-    // A leftover younger than the threshold is refused too, and the hint says when it will be reclaimed.
+    // A leftover younger than the threshold is refused too, and the hint says when it will be reclaimed. The lock
+    // is dated ahead so it stays young however long this start takes.
+    const ahead = new Date(Date.now() + 60_000); await fs.utimes(lock, ahead, ahead);
     const early = scope.start({ port: await freePort(), dataDir, converter: script, env });
     expect((await terminated(early)).code).toBe(1);
-    expect(early.output().stderr).toContain("older than 15000 ms (MD_LOCK_STALE_AFTER_MS) unless MD_LOCK_STALE_AFTER_MS=0");
+    expect(early.output().stderr).toContain("older than 3000 ms (MD_LOCK_STALE_AFTER_MS) unless MD_LOCK_STALE_AFTER_MS=0");
     // Age the crashed holder's lock past the threshold instead of waiting for it.
     const then = new Date(Date.now() - 60_000); await fs.utimes(lock, then, then);
 
@@ -268,11 +271,17 @@ describe("remote entry point", () => {
       const status = await call<{ status: string; error_info: { code: string; retryable: boolean } }>("get_conversion_status", { job_id: id });
       expect(status).toMatchObject({ status: "failed", error_info: { code: "CONVERSION_INTERRUPTED", retryable: true } });
     } finally { await client.close(); }
-    // Fencing: once another process owns the lock, the next heartbeat (within 5 s) stops this server with exit 1 and
-    // leaves the other process's lock in place.
+    // Fencing: once another process owns the lock, the next heartbeat (200 ms here) stops this server with exit 1 and
+    // leaves the other process's lock in place. A beat that read its own token just before the foreign lock was
+    // written renames its refresh over it, so the foreign lock is written again until the server has seen it.
     const foreign = "4242\n00000000-0000-0000-0000-000000000000\n";
-    await fs.writeFile(lock, foreign);
-    expect(await terminated(second, 15_000)).toEqual({ code: 1, signal: null });
+    // The 4 s limit is under the default 5 s heartbeat: it fails if MD_LOCK_HEARTBEAT_MS were ignored.
+    let exited = false; const exit = terminated(second, 4000).finally(() => { exited = true; });
+    await waitFor(async () => {
+      if (!exited && await fs.readFile(lock, "utf8").catch(() => "") !== foreign) await fs.writeFile(lock, foreign);
+      return exited;
+    }, { timeoutMs: 4000, intervalMs: 10, label: "the fenced server to exit" });
+    expect(await exit).toEqual({ code: 1, signal: null });
     expect(second.output().stderr).toContain('{"event":"lock_lost"}');
     expect(await fs.readFile(lock, "utf8")).toBe(foreign);
     expect(second.output().stderr).not.toContain(API_KEY);

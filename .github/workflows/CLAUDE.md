@@ -1,20 +1,24 @@
 # CLAUDE.md (.github/workflows/)
 
 Guidance for agents editing CI. GitHub only runs `*.yml`/`*.yaml` here; this
-file is documentation. Pinned everywhere: Bun 1.4.2, Node 24, Python 3.12,
+file is documentation. `mise.toml` at the repository root pins Bun 1.4.2, Node 24 and Python 3.12 for
+every workflow: each job that needs them runs `jdx/mise-action@v5` once (docs.yml with `install_args: python`),
+which installs them, caches them and puts their bin directories on PATH, so `pip`-installed tools
+(`markitdown`, `mkdocs`) are found too. Do not add `setup-bun`, `setup-node` or `setup-python` steps.
+Also pinned everywhere:
 markitdown 0.1.5 (`markitdown[pdf,docx,xlsx,pptx]==0.1.5`), LiteLLM 1.104.0
 (`litellm[mcp]==1.104.0`). `Dockerfile.remote` takes the Node image from
 `ARG NODE_IMAGE` (default `node:24-bookworm-slim`) and pins Python 3.12 and
 `markitdown[pdf,docx,xlsx,pptx]==0.1.5`. Node 24 is the only supported runtime
-(`engines.node` `>=24.2`): every job that sets up Node uses 24, and none has a Node matrix.
-Actions, all on Node 24 runtimes (`runs.using: node24`): `actions/checkout@v5`, `actions/setup-node@v5`,
-`actions/setup-python@v6`, and in docs.yml `actions/configure-pages@v6`,
+(`engines.node` `>=24.2`): no job has a Node matrix.
+Actions, all on Node 24 runtimes (`runs.using: node24`): `actions/checkout@v5`, `jdx/mise-action@v5`,
+and in docs.yml `actions/configure-pages@v6`,
 `actions/deploy-pages@v5`, `actions/upload-pages-artifact@v5` (a composite action over
 `actions/upload-artifact@v7`, also node24; v3 and v4 used upload-artifact v4, node20). The stdio
 `Dockerfile` pins Bun 1.4.2 and `markitdown[all]==0.1.5` (audio/OCR tools) and uses
 the base image's Debian `python3` (`oven/bun:1.4.2-debian` is trixie, so 3.13) plus
-ffmpeg, deliberately without a second Python toolchain. Change a pin in every
-workflow and Dockerfile together. All
+ffmpeg, deliberately without a second Python toolchain. Change a pin in `mise.toml`,
+every workflow and both Dockerfiles together. All
 workflows use `permissions: contents: read` unless stated.
 
 ## remote-mvp.yml ("Remote MVP")

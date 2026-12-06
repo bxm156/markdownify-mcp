@@ -19,6 +19,8 @@ bun scripts/jwt-http-smoke.ts              # compiled Node server, JWT auth, rea
 
 ## Prerequisites
 
+`mise install` (with [mise](https://mise.jdx.dev/)) installs the Bun, Node and Python versions in `mise.toml`, the same ones CI uses.
+
 | Need | For | Install / check |
 | --- | --- | --- |
 | Bun 1.4.2 | everything | `bun --version` |
@@ -221,7 +223,7 @@ Run it when `docs/`, `mkdocs.yml`, `mkdocs_hooks.py`, `README.md`, `SKILL.md`, `
 | Docs (`docs.yml`) | PRs and `main` pushes touching doc paths | `pip install -r docs/requirements.txt`; `python mkdocs_hooks.py`; `mkdocs build --strict`; deploys Pages from `main` |
 | Docker Hub publication (`docker-publish.yml`) | push to `main`, manual | typecheck, both builds, `bun test src/remote`, `bun test` (no `MD_TEST_NETWORK`), converter/JWT (also `--throw-deprecation`)/LiteLLM smokes, shellcheck, `docker-smoke-test.test.sh`, fixture test; builds the image, checks its Node 24 and `ldd`, tests it with three agents, then pushes |
 
-All Linux jobs pin Bun 1.4.2 and Python 3.12. Node: 24 everywhere (publication, Cross-platform and Remote MVP's `remote` job; its `stdio-and-compose` job needs no Node).
+All jobs take Bun 1.4.2, Node 24 and Python 3.12 from `mise.toml` through `jdx/mise-action`. Node: 24 everywhere (publication, Cross-platform and Remote MVP's `remote` job; its `stdio-and-compose` job needs no Node).
 
 ## Timing (observed 2026-10-11, Linux, as root, `.venv` present)
 

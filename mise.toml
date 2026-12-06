@@ -1,0 +1,7 @@
+# Toolchain for local development and CI. `mise install` sets it up locally; the workflows install it with
+# jdx/mise-action. The container images pin the same versions on their own (Dockerfile, Dockerfile.remote):
+# change them together.
+[tools]
+bun = "1.4.2"
+node = "24"
+python = "3.12"

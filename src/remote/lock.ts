@@ -12,7 +12,7 @@
  * fresh lock is linked back (link never overwrites) and acquisition fails. The winner creates a fresh lock with "wx",
  * logs one stale_lock_reclaimed event and deletes the moved file. Any other existing lock fails with LockHeldError.
  *
- * Heartbeat (fencing): every heartbeatMs the holder re-reads the file. While the token is still its own it rewrites the
+ * Heartbeat (fencing): every heartbeatMs (MD_LOCK_HEARTBEAT_MS, default HEARTBEAT_MS) the holder re-reads the file. While the token is still its own it rewrites the
  * file (temp + rename) so its mtime stays fresh. A foreign or missing token means another process took over: the holder
  * logs lock_lost, forgets the lock (it never removes a file it does not own) and calls onLost once. The timer is unref'd.
  *
@@ -31,12 +31,16 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { errnoCode } from "./audit.js";
 
-/** How often a holder refreshes its lock file. */
+/** Default MD_LOCK_HEARTBEAT_MS: how often a holder refreshes its lock file. */
 export const HEARTBEAT_MS = 5000;
-/** Default MD_LOCK_STALE_AFTER_MS: twelve missed heartbeats. */
+/** Smallest MD_LOCK_HEARTBEAT_MS: each beat reads and rewrites the lock file. */
+export const MIN_HEARTBEAT_MS = 100;
+/** Default MD_LOCK_STALE_AFTER_MS: twelve missed default heartbeats. */
 export const DEFAULT_LOCK_STALE_AFTER_MS = 60_000;
-/** Smallest nonzero MD_LOCK_STALE_AFTER_MS, so a live holder that missed a beat or two is never taken for a dead one. */
-export const MIN_LOCK_STALE_AFTER_MS = 3 * HEARTBEAT_MS;
+/** Smallest nonzero MD_LOCK_STALE_AFTER_MS for a heartbeat interval: three beats, so a live holder that missed a beat or two is never taken for a dead one. */
+export const minLockStaleAfterMs = (heartbeatMs: number = HEARTBEAT_MS) => 3 * heartbeatMs;
+/** minLockStaleAfterMs for the default heartbeat. */
+export const MIN_LOCK_STALE_AFTER_MS = minLockStaleAfterMs();
 /** acquireLock settings. `log` receives single-line JSON operator events (default stderr); `now` is the clock for ages and heartbeats. */
 export type LockOptions = { staleAfterMs?: number; heartbeatMs?: number; log?: (line: string) => void; now?: () => number; onLost?: () => void };
 /** A lock this process holds: its token, the heartbeat timer and the beat in flight, if any. */
@@ -57,13 +61,25 @@ const tokenOf = (text: string) => { const token = (text.split("\n")[1] ?? "").tr
 const defaultLog = (line: string) => { console.error(line); };
 
 /**
- * Parses MD_LOCK_STALE_AFTER_MS: unset gives DEFAULT_LOCK_STALE_AFTER_MS, 0 disables reclaim, anything else must be a
- * safe integer of at least MIN_LOCK_STALE_AFTER_MS. Throws an Error naming the variable.
+ * Parses MD_LOCK_HEARTBEAT_MS: unset gives HEARTBEAT_MS, anything else must be a safe integer of at least
+ * MIN_HEARTBEAT_MS. Throws an Error naming the variable.
  */
-export function parseLockStaleAfterMs(raw: string | undefined) {
-  if (raw === undefined) return DEFAULT_LOCK_STALE_AFTER_MS;
+export function parseLockHeartbeatMs(raw: string | undefined) {
+  if (raw === undefined) return HEARTBEAT_MS;
   const value = Number(raw);
-  if (!raw.trim() || !Number.isSafeInteger(value) || (value !== 0 && value < MIN_LOCK_STALE_AFTER_MS)) throw new Error(`MD_LOCK_STALE_AFTER_MS must be 0 (never reclaim) or an integer of at least ${MIN_LOCK_STALE_AFTER_MS}`);
+  if (!raw.trim() || !Number.isSafeInteger(value) || value < MIN_HEARTBEAT_MS) throw new Error(`MD_LOCK_HEARTBEAT_MS must be an integer of at least ${MIN_HEARTBEAT_MS}`);
+  return value;
+}
+/**
+ * Parses MD_LOCK_STALE_AFTER_MS for a heartbeat interval (parseLockHeartbeatMs): unset gives
+ * DEFAULT_LOCK_STALE_AFTER_MS, 0 disables reclaim, anything else must be a safe integer of at least three heartbeats
+ * (minLockStaleAfterMs). The default is held to the same floor, so a long heartbeat needs an explicit threshold.
+ * Throws an Error naming the variable.
+ */
+export function parseLockStaleAfterMs(raw: string | undefined, heartbeatMs: number = HEARTBEAT_MS) {
+  const minimum = minLockStaleAfterMs(heartbeatMs);
+  const value = raw === undefined ? DEFAULT_LOCK_STALE_AFTER_MS : Number(raw);
+  if ((raw !== undefined && !raw.trim()) || !Number.isSafeInteger(value) || (value !== 0 && value < minimum)) throw new Error(`MD_LOCK_STALE_AFTER_MS must be 0 (never reclaim) or an integer of at least ${minimum}${heartbeatMs === HEARTBEAT_MS ? "" : ` (three heartbeats of MD_LOCK_HEARTBEAT_MS=${heartbeatMs})`}`);
   return value;
 }
 /** Milliseconds since the data directory's `.lock` was last modified (fs mtime, as reclaim judges it), or undefined when unlocked. */

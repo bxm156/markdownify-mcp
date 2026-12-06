@@ -65,8 +65,9 @@ Built with `bun run build:remote` (tsc to `dist/remote/`), shipped as `Dockerfil
   regular and `X_OK`. `checkRuntime` is single-flight, bounded by `HEALTH_TIMEOUT_MS`, and probes storage with
   `statfs` plus a `.health-<uuid>` file.
 - `lock.ts`: `MD_DATA_DIR/.lock` (`pid`, token, `heartbeat=<ms>`) is created with `wx` and rewritten (temp + rename)
-  every `HEARTBEAT_MS`. A lock whose mtime is older than `MD_LOCK_STALE_AFTER_MS` (`config.lockStaleAfterMs`, default
-  60 000, 0 = never, else ≥ 15 000) is reclaimed: rename to a unique `.stale` name, verify inode and mtime, `wx`
+  every `MD_LOCK_HEARTBEAT_MS` (`config.lockHeartbeatMs`, default `HEARTBEAT_MS` 5000, ≥ 100; tests use a short one
+  to reclaim and fence within a few seconds). A lock whose mtime is older than `MD_LOCK_STALE_AFTER_MS` (`config.lockStaleAfterMs`, default
+  60 000, 0 = never, else ≥ three heartbeats, 15 000 by default) is reclaimed: rename to a unique `.stale` name, verify inode and mtime, `wx`
   create. A heartbeat that finds a foreign token logs `lock_lost` and calls `onLost` (index.ts: shutdown, exit 1; JobService
   sets `lost`, so `close()` kills converters and nothing touches the volume: every write or removal goes through `assertOwned()`/`rm()` in `jobs.ts`, so a new write path needs the gate, and error-path cleanup uses `rm(..., { bestEffort: true })`; requests that would write get 503 `SERVICE_UNAVAILABLE`). The holder sweeps `.lock.<uuid>.{tmp,stale}`
   older than the threshold on acquire and at most once per threshold from the heartbeat (`lock_leftovers_removed`).

@@ -69,7 +69,7 @@ async function defaultCreateJobs(config: RemoteConfig) {
  * releases the lock); drop the remaining keep-alive and in-flight connections; wait for the server to close; disarm the
  * deadline. A clean shutdown never calls exit: the process ends once nothing else holds the event loop.
  *
- * Lock loss: init() passes `config.lockStaleAfterMs` and an onLost callback to the data-directory lock. If another
+ * Lock loss: init() passes `config.lockStaleAfterMs`, `config.lockHeartbeatMs` and an onLost callback to the data-directory lock. If another
  * process reclaims the lock (lock.ts fencing), the same shutdown runs and then exits with status 1.
  */
 export async function startRemoteServer(options: RemoteServerOptions): Promise<RemoteServer> {
@@ -85,7 +85,7 @@ export async function startRemoteServer(options: RemoteServerOptions): Promise<R
   const jobs = await createJobs(config);
   // Fencing (lock.ts): if another process takes the volume lock over, shut down and exit 1 (wired below, once shutdown exists).
   let lockLost = false, onLockLost = () => { lockLost = true; };
-  await jobs.init({ staleAfterMs: config.lockStaleAfterMs, log, onLost: () => onLockLost() });
+  await jobs.init({ staleAfterMs: config.lockStaleAfterMs, heartbeatMs: config.lockHeartbeatMs, log, onLost: () => onLockLost() });
   const server = createServer(jobs, config);
   try {
     await new Promise<void>((resolve, reject) => {

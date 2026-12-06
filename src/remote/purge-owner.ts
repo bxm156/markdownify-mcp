@@ -3,7 +3,7 @@
  * Operator CLI: list or delete every job of one tenant/agent in a stopped server's data volume (see purgeOwnerJobs).
  * Usage: node dist/remote/purge-owner.js <data-dir> <tenant_id> <agent_id> [--apply]. Prints a JSON PurgeReport and
  * exits 0 when complete, 1 when refused or incomplete (unreadable manifests or failed deletions, a lost lock, an invalid
- * MD_LOCK_STALE_AFTER_MS) and 2 on bad usage. --apply honours MD_LOCK_STALE_AFTER_MS like the server.
+ * MD_LOCK_STALE_AFTER_MS) and 2 on bad usage. --apply honours MD_LOCK_STALE_AFTER_MS and MD_LOCK_HEARTBEAT_MS like the server.
  * Linux-only, like the server.
  */
 import fs from "node:fs/promises";
@@ -11,7 +11,7 @@ import path from "node:path";
 import { errnoCode } from "./audit.js";
 import { WINDOWS_UNSUPPORTED_MESSAGE } from "./config.js";
 import { validatePrincipal, type Principal } from "./identity.js";
-import { DEFAULT_LOCK_STALE_AFTER_MS, LOCK_REMOVAL_HINT, LockHeldError, acquireLock, lockAge, parseLockStaleAfterMs, reclaimHint, releaseLock, type LockOptions } from "./lock.js";
+import { DEFAULT_LOCK_STALE_AFTER_MS, LOCK_REMOVAL_HINT, LockHeldError, acquireLock, lockAge, parseLockHeartbeatMs, parseLockStaleAfterMs, reclaimHint, releaseLock, type LockOptions } from "./lock.js";
 
 /** One owned job. bytes sums its directory's entries (null if unreadable); code is an errno-style code when deletion failed. */
 export type PurgedJob = { job_id: string; status: string; bytes: number | null; result: "listed" | "deleted" | "failed"; code?: string };
@@ -94,15 +94,15 @@ if (isMain() && process.platform === "win32") {
   // An interrupted purge exits through process.exit so the lock module's exit hook releases a held lock.
   for (const [signal, number] of [["SIGINT", 2], ["SIGTERM", 15], ["SIGHUP", 1]] as const) process.once(signal, () => process.exit(128 + number));
   const [dataDir, tenantId, agentId, flag, ...rest] = process.argv.slice(2);
-  let staleAfterMs: number | undefined;
-  try { staleAfterMs = parseLockStaleAfterMs(process.env.MD_LOCK_STALE_AFTER_MS); } catch (error) { console.error((error as Error).message); process.exitCode = 1; }
+  let staleAfterMs: number | undefined, heartbeatMs: number | undefined;
+  try { heartbeatMs = parseLockHeartbeatMs(process.env.MD_LOCK_HEARTBEAT_MS); staleAfterMs = parseLockStaleAfterMs(process.env.MD_LOCK_STALE_AFTER_MS, heartbeatMs); } catch (error) { console.error((error as Error).message); process.exitCode = 1; }
   if (!dataDir || !tenantId || !agentId || (flag !== undefined && flag !== "--apply") || rest.length) {
     console.error("Usage: node dist/remote/purge-owner.js <data-dir> <tenant_id> <agent_id> [--apply]  (stop the service first; dry run by default)");
     process.exitCode = 2;
   } else if (staleAfterMs !== undefined) {
     // Losing the lock (another process reclaimed it) stops at once; the exit hook leaves the other process's lock alone.
     const onLost = () => { console.error(LOCK_LOST_MESSAGE); process.exit(1); };
-    purgeOwnerJobs(dataDir, { tenantId, agentId }, flag === "--apply", { staleAfterMs, onLost }).then(report => {
+    purgeOwnerJobs(dataDir, { tenantId, agentId }, flag === "--apply", { staleAfterMs, heartbeatMs, onLost }).then(report => {
       process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
       // Non-zero whenever the run is incomplete, so scripts never mistake a partial purge for success.
       if (report.unreadable.length || report.jobs.some(job => job.result === "failed")) process.exitCode = 1;

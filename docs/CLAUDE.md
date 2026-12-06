@@ -79,7 +79,7 @@ counts: the suites grow, and CI logs hold the current numbers.
 
 ## CI trigger caveat
 
-`docs.yml` only runs on the paths in its `paths:` filter (docs, `mkdocs.yml`,
+`docs.yml` only runs on the paths in its `paths:` filter (docs, `mkdocs.yml`, `mise.toml`,
 the hook, README/SKILL/PLAN, LICENSE, `examples/**`, `compose*.yaml`,
 `.env*.example`, `Dockerfile.remote`, `scripts/**`, `src/remote/**`, and the
 `docker-publish.yml`, `docs.yml` and `remote-mvp.yml` workflows). The build takes
