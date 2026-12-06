@@ -182,33 +182,29 @@ describe("remote entry point", () => {
     }), TEST_TIMEOUT);
   });
 
-  describe("invalid configuration", () => {
+  test.concurrent("invalid configuration exits 1 with one line naming the variable, no secret and no storage touched", withScope(async scope => {
     const secret = "short-but-secret-value";
-    test.concurrent.each([
+    const cases: readonly (readonly [string, Record<string, string | undefined>, string])[] = [
       ["MD_API_KEY is missing", { MD_API_KEY: undefined }, "MD_API_KEY"],
       ["MD_API_KEY is too short", { MD_API_KEY: secret }, "MD_API_KEY"],
       ["MD_PORT is not a number", { MD_PORT: "not-a-port" }, "MD_PORT"],
       ["MD_SHUTDOWN_TIMEOUT_MS is not a number", { MD_SHUTDOWN_TIMEOUT_MS: "abc" }, "MD_SHUTDOWN_TIMEOUT_MS"],
-    ] as const)("exits 1 naming the variable, without echoing secrets, when %s", (_label, env, variable) => withScope(async scope => {
+      ["MD_API_KEY and MD_AUTH_FILE are both set", { MD_AUTH_FILE: "/nonexistent/registry.json" }, "MD_AUTH_FILE"],
+    ];
+    // One server per case, all started at once.
+    await Promise.all(cases.map(async ([label, env, variable]) => {
       const dataDir = await scope.tempDir("markdownify-index-");
       const server = scope.start({ port: await freePort(), dataDir, env });
-      expect((await terminated(server)).code).toBe(1);
+      expect((await terminated(server)).code, label).toBe(1);
       const { stderr, stdout } = server.output();
-      expect(stderr).toContain(variable);
-      expect(stderr.trim().split("\n")).toHaveLength(1);
-      for (const value of [secret, API_KEY]) expect(stderr + stdout).not.toContain(value);
-      expect(stderr + stdout).not.toMatch(/\n\s+at /);
+      expect(stderr, label).toContain(variable);
+      expect(stderr.trim().split("\n"), label).toHaveLength(1);
+      for (const value of [secret, API_KEY]) expect(stderr + stdout, label).not.toContain(value);
+      expect(stderr + stdout, label).not.toMatch(/\n\s+at /);
       // Configuration is validated before any storage is touched.
-      expect(await fs.readdir(dataDir)).toEqual([]);
-    })(), TEST_TIMEOUT);
-
-    test.concurrent("MD_API_KEY and MD_AUTH_FILE together are rejected without printing the key", withScope(async scope => {
-      const server = scope.start({ port: await freePort(), dataDir: await scope.tempDir("markdownify-index-"), env: { MD_AUTH_FILE: "/nonexistent/registry.json" } });
-      expect((await terminated(server)).code).toBe(1);
-      expect(server.output().stderr).toContain("MD_AUTH_FILE");
-      expect(server.output().stderr).not.toContain(API_KEY);
-    }), TEST_TIMEOUT);
-  });
+      expect(await fs.readdir(dataDir), label).toEqual([]);
+    }));
+  }), TEST_TIMEOUT);
 
   test.concurrent("SIGTERM during an in-flight conversion fails the job as CONVERSION_INTERRUPTED, exits 0, and the next start serves that state", withScope(async scope => {
     const scratch = await scope.tempDir("markdownify-index-scratch-"), dataDir = await scope.tempDir("markdownify-index-");

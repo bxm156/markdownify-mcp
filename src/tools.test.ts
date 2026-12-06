@@ -33,14 +33,13 @@ describe("tools", () => {
 
   test("every tool is described, read-only and declares its required properties", () => {
     for (const tool of allTools) {
-      const where = { tool: tool.name };
-      expect({ ...where, described: (tool.description?.length ?? 0) > 0 }).toEqual({ ...where, described: true });
-      expect({ ...where, type: tool.inputSchema.type }).toEqual({ ...where, type: "object" });
-      expect({ ...where, required: Array.isArray(tool.inputSchema.required) }).toEqual({ ...where, required: true });
-      expect({ ...where, readOnly: tool.annotations?.readOnlyHint }).toEqual({ ...where, readOnly: true });
-      const declared = Object.keys(tool.inputSchema.properties ?? {});
-      expect({ ...where, missing: (tool.inputSchema.required ?? []).filter((key) => !declared.includes(key)) })
-        .toEqual({ ...where, missing: [] });
+      expect(tool.description?.length, tool.name).toBeGreaterThan(0);
+      expect(tool.inputSchema.type, tool.name).toBe("object");
+      expect(Array.isArray(tool.inputSchema.required), tool.name).toBe(true);
+      expect(tool.annotations?.readOnlyHint, tool.name).toBe(true);
+      for (const key of tool.inputSchema.required ?? []) {
+        expect(tool.inputSchema.properties, tool.name).toHaveProperty(key);
+      }
     }
   });
 
@@ -51,8 +50,8 @@ describe("tools", () => {
       );
     });
 
-    for (const tool of allTools) {
-      test(`${tool.name}: required and property keys agree`, () => {
+    test("required keys, property keys and types agree for every tool, and unknown keys are rejected", () => {
+      for (const tool of allTools) {
         const schema = toolArgumentSchemas[tool.name];
         // The input side: what clients send (schemas may normalise values).
         const generated = z.toJSONSchema(schema, { io: "input" }) as {
@@ -60,19 +59,19 @@ describe("tools", () => {
           required?: string[];
           additionalProperties?: boolean;
         };
-        expect([...(generated.required ?? [])].sort()).toEqual(
+        expect([...(generated.required ?? [])].sort(), tool.name).toEqual(
           [...(tool.inputSchema.required ?? [])].sort(),
         );
-        expect(Object.keys(generated.properties).sort()).toEqual(
+        expect(Object.keys(generated.properties).sort(), tool.name).toEqual(
           Object.keys(tool.inputSchema.properties ?? {}).sort(),
         );
         for (const [key, prop] of Object.entries(generated.properties)) {
           const advertised = tool.inputSchema.properties?.[key] as { type: string };
-          expect(advertised.type).toBe(prop.type);
+          expect(advertised.type, `${tool.name}.${key}`).toBe(prop.type);
         }
         // Strict: unknown keys are rejected.
-        expect(generated.additionalProperties).toBe(false);
-      });
-    }
+        expect(generated.additionalProperties, tool.name).toBe(false);
+      }
+    });
   });
 });

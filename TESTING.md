@@ -82,8 +82,8 @@ TTY; use the junit reporter to see them. Expected noise: single-line JSON such a
 
 | Variable | Effect on tests |
 | --- | --- |
-| `MD_TEST_NETWORK=1` | Enables the 12 `Markdownify.fromRepo` git-clone tests in `src/Markdownify.test.ts` (clone public GitHub repos via repomix). Must be exactly `1`; anything else skips them. CI sets it in Remote MVP. |
-| `MARKITDOWN_PATH` | Converter used by the code and by the `converterTest` skip check. Point it at a missing file to force the converter tests to skip (`MARKITDOWN_PATH=/nonexistent bun test src/Markdownify.test.ts`: 21 skipped). Tests that set it themselves restore it. |
+| `MD_TEST_NETWORK=1` | Enables the 3 `Markdownify.fromRepo` git-clone tests (10 clones, run concurrently) in `src/Markdownify.test.ts` (clone public GitHub repos via repomix). Must be exactly `1`; anything else skips them. CI sets it in Remote MVP. |
+| `MARKITDOWN_PATH` | Converter used by the code and by the `converterTest` skip check. Point it at a missing file to force the converter tests to skip (`MARKITDOWN_PATH=/nonexistent bun test src/Markdownify.test.ts`: 8 skipped). Tests that set it themselves restore it. |
 | `TMPDIR` (`TEMP`, `TMP`) | Tests create temp dirs under `os.tmpdir()` and remove them; set `TMPDIR` to isolate a run. `src/Markdownify.test.ts` redirects all three to a private dir and asserts nothing is left behind. |
 | `REPOMIX_PATH`, `MD_ALLOWED_PATHS`, `MD_SHARE_DIR`, `HTTP(S)_PROXY` | Set and restored by individual stdio tests; leave them unset in your shell. |
 | `PYTHON_PATH` | Python used by `remote-converter-smoke.ts` for fixtures (default `.venv/bin/python`, then `python`). |
@@ -94,8 +94,8 @@ TTY; use the junit reporter to see them. Expected noise: single-line JSON such a
 
 | Skip | Condition | Where |
 | --- | --- | --- |
-| Git-clone tests (12) | `MD_TEST_NETWORK` is not `1` | `src/Markdownify.test.ts` |
-| Real-converter tests (9) | markitdown not found (same lookup as production) | `src/Markdownify.test.ts` |
+| Git-clone tests (3) | `MD_TEST_NETWORK` is not `1` | `src/Markdownify.test.ts` |
+| Real-converter tests (5) | markitdown not found (same lookup as production) | `src/Markdownify.test.ts` |
 | Read-only data dir test (1) | running as root (`process.getuid() === 0`): root ignores mode bits. The Claude cloud container runs as root; GitHub runners do not, so CI executes it. | `src/remote/cleanup.test.ts` |
 | Compiled entry points under node | no `node` on PATH | `src/remote/cleanup.test.ts` |
 | Symlink / FIFO / rename tests | `process.platform === "win32"` | `src/utils.test.ts`, `src/Markdownify.test.ts` |
@@ -225,11 +225,11 @@ Run it when `docs/`, `mkdocs.yml`, `mkdocs_hooks.py`, `README.md`, `SKILL.md`, `
 
 All jobs take Bun 1.4.2, Node 24 and Python 3.12 from `mise.toml` through `jdx/mise-action`. Node: 24 everywhere (publication, Cross-platform and Remote MVP's `remote` job; its `stdio-and-compose` job needs no Node).
 
-## Timing (observed 2026-10-11, Linux, as root, `.venv` present)
+## Timing (observed 2026-12-06, Linux, as root, `.venv` present)
 
-- `bun test`: 598 tests in 34 files, 585 pass, 13 skip, 36-41 s.
-- `bun test src/remote`: 276 tests in 26 files, 1 skip, 17-19 s.
-- `MD_TEST_NETWORK=1 bun test src/Markdownify.test.ts -t fromRepo`: 16 tests, ~25 s (network bound).
+- `bun test`: 678 tests in 35 files, 674 pass, 4 skip, 36-41 s.
+- `bun test src/remote`: 304 tests in 27 files, 1 skip, 17-19 s.
+- `MD_TEST_NETWORK=1 bun test src/Markdownify.test.ts -t fromRepo`: 21 tests (3 of them clone), ~10 s (network bound).
 - Slowest files: `src/Markdownify.test.ts` ~14 s (real markitdown), `src/remote/cleanup.test.ts` ~6 s (runs
   `bun run build:remote`, then `node`), `src/download.test.ts` ~4 s, `src/remote/index.test.ts` ~4 s.
   Everything else is under ~1 s.
