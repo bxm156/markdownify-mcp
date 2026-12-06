@@ -12,16 +12,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.2
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
-      # Pin the Node the smoke scripts and Node-subprocess tests spawn; the runner default drifts.
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
+      # Bun, Node and Python at the versions in mise.toml.
+      - uses: jdx/mise-action@v5
       # Node-only tests skip when node is missing; fail loudly if PATH has another major.
       - name: Check the Node major on PATH
         shell: bash

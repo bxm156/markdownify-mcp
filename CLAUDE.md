@@ -20,6 +20,7 @@ python-pptx), run as a subprocess. `resolveMarkitdownPath` (`src/utils.ts`, shar
 
 ## Toolchain
 
+- **`mise.toml`** pins Bun, Node and Python for local work (`mise install`) and for CI (`jdx/mise-action`).
 - **Bun 1.4.2** for install, build, test and scripts. Never npm, pnpm or yarn; do not add other lockfiles.
 - **Node 24** is the production runtime of the remote server (image `node:24-bookworm-slim` via the
   `NODE_IMAGE` build arg, `@types/node ^24`) and the only supported one: `engines.node` is `>=24.2` (so
@@ -77,8 +78,8 @@ NO_MKDOCS_2_WARNING=true /tmp/mkdocs-venv/bin/mkdocs build --strict -d /tmp/site
 - **Docs**: MkDocs Material, built with `--strict` (any broken link or anchor fails). `README.md`, `SKILL.md`
   and `PLAN.md` are included into the site through wrapper pages (`docs/install.md`, `docs/agent-skill.md`,
   `docs/plan.md`), so links in those root files must resolve too. See docs/CLAUDE.md.
-- **Pins move together**: Bun 1.4.2, Node 24, Python 3.12, `markitdown[...]==0.1.5`, `litellm[mcp]==1.104.0`
-  appear in workflows, Dockerfiles and docs. Change all of them in one PR.
+- **Pins move together**: Bun 1.4.2, Node 24, Python 3.12 (`mise.toml`, Dockerfiles, docs), `markitdown[...]==0.1.5`, `litellm[mcp]==1.104.0`
+  (workflows, Dockerfiles, docs). Change all of them in one PR.
 - **Commits**: describe the change and reference the issue. Never put AI model identifiers in code,
   comments, docs, PR titles or PR bodies; the `Co-Authored-By` trailer the tooling appends to commits is
   the only place one may appear.
@@ -104,6 +105,7 @@ NO_MKDOCS_2_WARNING=true /tmp/mkdocs-venv/bin/mkdocs build --strict -d /tmp/site
 - `.env.remote.example`, `.env.multitenant.example`, `.env.jwt.example` - templates for the matching compose file; real `.env.*` files and `secrets/` are never committed.
 - `SKILL.md` - agent skill that runtimes load to use the remote service; `PLAN.md` - milestone plan. Both render on the docs site.
 - `CHANGELOG.md` - Keep a Changelog release notes; the release job publishes each version's section. Not on the docs site.
+- `mise.toml` - Bun, Node and Python versions for local development and CI.
 - `pyproject.toml`, `uv.lock`, `.python-version` - the Python side (`.venv`); `setup.sh`/`setup.bat`/`preinstall.js` - the npm preinstall hook.
 
 ## Git workflow

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import path from "node:path";
 import fs from "node:fs/promises";
 import { loadConfig, SHUTDOWN_TIMEOUT_WARN_MS } from "./config.js";
-import { DEFAULT_LOCK_STALE_AFTER_MS, HEARTBEAT_MS } from "./lock.js";
+import { DEFAULT_LOCK_STALE_AFTER_MS, HEARTBEAT_MS, MIN_HEARTBEAT_MS } from "./lock.js";
 
 const MiB = 1024 * 1024;
 const env = { MD_API_KEY: "a".repeat(32) };
@@ -13,6 +13,7 @@ test("every numeric default is pinned, including storage, concurrency and timing
   expect(config.host).toBe("127.0.0.1");
   expect(config.shutdownTimeoutMs).toBe(10_000);
   expect(config.lockStaleAfterMs).toBe(60_000);
+  expect(config.lockHeartbeatMs).toBe(5000);
   expect(config.publicBaseUrl).toBe("http://localhost:8000");
   expect(config.allowedHosts).toEqual(["localhost:8000", "127.0.0.1:8000"]);
   expect(config.jobs).toEqual({
@@ -124,4 +125,21 @@ test("MD_LOCK_STALE_AFTER_MS defaults to 60 s, accepts 0 (never reclaim) or at l
   }
   // Below three heartbeats a live holder could be taken for a dead one.
   for (const raw of ["", " ", "-1", "1", "14999", "1.5", "abc", "NaN", "Infinity"]) expect(() => loadConfig({ ...env, MD_LOCK_STALE_AFTER_MS: raw }), JSON.stringify(raw)).toThrow("MD_LOCK_STALE_AFTER_MS must be 0 (never reclaim) or an integer of at least 15000");
+});
+test("MD_LOCK_HEARTBEAT_MS defaults to 5 s, is 100 ms to the longest timer delay, and moves the floor of the reclaim threshold to three heartbeats", () => {
+  const defaults = loadConfig(env);
+  expect([HEARTBEAT_MS, MIN_HEARTBEAT_MS, defaults.lockHeartbeatMs]).toEqual([5000, 100, 5000]);
+  // A shorter heartbeat allows a shorter threshold and changes nothing else.
+  const fast = loadConfig({ ...env, MD_LOCK_HEARTBEAT_MS: "200", MD_LOCK_STALE_AFTER_MS: "600" });
+  expect([fast.lockHeartbeatMs, fast.lockStaleAfterMs]).toEqual([200, 600]);
+  expect({ ...fast, lockHeartbeatMs: 5000, lockStaleAfterMs: 60_000, authenticator: undefined }).toEqual({ ...defaults, authenticator: undefined });
+  expect(loadConfig({ ...env, MD_LOCK_HEARTBEAT_MS: "200" }).lockStaleAfterMs).toBe(60_000);
+  expect(loadConfig({ ...env, MD_LOCK_HEARTBEAT_MS: "200", MD_LOCK_STALE_AFTER_MS: "0" }).lockStaleAfterMs).toBe(0);
+  expect(() => loadConfig({ ...env, MD_LOCK_HEARTBEAT_MS: "200", MD_LOCK_STALE_AFTER_MS: "599" })).toThrow("MD_LOCK_STALE_AFTER_MS must be 0 (never reclaim) or an integer of at least 600 (three heartbeats of MD_LOCK_HEARTBEAT_MS=200)");
+  // A long heartbeat needs an explicit threshold: the 60 s default would be under three beats.
+  expect(() => loadConfig({ ...env, MD_LOCK_HEARTBEAT_MS: "30000" })).toThrow("MD_LOCK_STALE_AFTER_MS must be 0 (never reclaim) or an integer of at least 90000 (three heartbeats of MD_LOCK_HEARTBEAT_MS=30000)");
+  expect(loadConfig({ ...env, MD_LOCK_HEARTBEAT_MS: "30000", MD_LOCK_STALE_AFTER_MS: "90000" }).lockHeartbeatMs).toBe(30_000);
+  // Above the longest timer delay Node would run the heartbeat every millisecond.
+  expect(loadConfig({ ...env, MD_LOCK_HEARTBEAT_MS: "2147483647", MD_LOCK_STALE_AFTER_MS: "0" }).lockHeartbeatMs).toBe(2_147_483_647);
+  for (const raw of ["", " ", "0", "-1", "99", "1.5", "abc", "NaN", "Infinity", "2147483648"]) expect(() => loadConfig({ ...env, MD_LOCK_HEARTBEAT_MS: raw, MD_LOCK_STALE_AFTER_MS: "0" }), JSON.stringify(raw)).toThrow("MD_LOCK_HEARTBEAT_MS must be an integer from 100 to 2147483647");
 });

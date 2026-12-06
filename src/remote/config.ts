@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { loadAuthenticator } from "./auth.js";
 import { quotaKey, validatePrincipal, type QuotaOverride } from "./identity.js";
-import { parseLockStaleAfterMs } from "./lock.js";
+import { parseLockHeartbeatMs, parseLockStaleAfterMs } from "./lock.js";
 
 /** Override-file field names, mapped to the QuotaOverride keys they set. */
 const overrideFields = { max_jobs: "maxJobs", max_storage_bytes: "maxStorageBytes", max_concurrency: "maxConcurrency" } as const;
@@ -135,11 +135,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     return value;
   };
   const quotaOverrides = env.MD_QUOTA_OVERRIDES_FILE === undefined ? undefined : loadQuotaOverrides(env.MD_QUOTA_OVERRIDES_FILE, { maxJobs, maxStorageBytes, concurrency, maxOutputBytes });
+  const lockHeartbeatMs = parseLockHeartbeatMs(env.MD_LOCK_HEARTBEAT_MS);
   return {
     authenticator, publicBaseUrl, allowedHosts, port, host: env.MD_HOST ?? "127.0.0.1",
     shutdownTimeoutMs: integer("MD_SHUTDOWN_TIMEOUT_MS", 10_000),
     // Age after which a data-directory lock that is no longer refreshed is reclaimed at startup (lock.ts); 0 never reclaims.
-    lockStaleAfterMs: parseLockStaleAfterMs(env.MD_LOCK_STALE_AFTER_MS),
+    lockStaleAfterMs: parseLockStaleAfterMs(env.MD_LOCK_STALE_AFTER_MS, lockHeartbeatMs),
+    // How often the holder refreshes the data-directory lock; the reclaim threshold above is at least three of these.
+    lockHeartbeatMs,
     jobs: {
       dataDir: path.resolve(env.MD_DATA_DIR ?? "./data"),
       maxUploadBytes: integer("MD_MAX_UPLOAD_BYTES", 25 * 1024 * 1024),

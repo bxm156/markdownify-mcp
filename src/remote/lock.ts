@@ -1,18 +1,21 @@
 /**
  * Data-directory lock: one process per data volume, either the server or a running purge-owner --apply.
  *
- * File: `<realpath(dataDir)>/.lock`, mode 0o600, "<pid>\n<uuid token>\nheartbeat=<epoch ms>\n" (two-line files from
- * older versions are still read). The PID and heartbeat value are informational; the token identifies an acquisition.
+ * File: `<realpath(dataDir)>/.lock`, mode 0o600, "<pid>\n<uuid token>\nheartbeat=<epoch ms>\ninterval=<ms>\n" (files
+ * from older versions, without the later lines, are still read). The PID and heartbeat value are informational; the
+ * token identifies an acquisition; interval is how often this holder refreshes the file.
  *
  * Acquire: the file is created exclusively ("wx"). If it exists and its mtime (fs time, never the heartbeat text, so a
  * skewed clock on the previous host cannot fake freshness) is older than staleAfterMs (MD_LOCK_STALE_AFTER_MS, default
- * DEFAULT_LOCK_STALE_AFTER_MS; 0 never reclaims), its holder is presumed dead and the lock is reclaimed: the stale file
+ * DEFAULT_LOCK_STALE_AFTER_MS; 0 never reclaims) and older than three of the holder's own heartbeat intervals (the
+ * interval in the file, HEARTBEAT_MS when it has none: a contender with a shorter heartbeat and threshold must not take
+ * a lock its live holder refreshes less often), its holder is presumed dead and the lock is reclaimed: the stale file
  * is renamed to a unique `.lock.<uuid>.stale` name, which only one contender can do with that file. The mover then
  * checks that it moved the same file it judged stale (inode and mtime); if another contender had already replaced it, the
  * fresh lock is linked back (link never overwrites) and acquisition fails. The winner creates a fresh lock with "wx",
  * logs one stale_lock_reclaimed event and deletes the moved file. Any other existing lock fails with LockHeldError.
  *
- * Heartbeat (fencing): every heartbeatMs the holder re-reads the file. While the token is still its own it rewrites the
+ * Heartbeat (fencing): every heartbeatMs (MD_LOCK_HEARTBEAT_MS, default HEARTBEAT_MS) the holder re-reads the file. While the token is still its own it rewrites the
  * file (temp + rename) so its mtime stays fresh. A foreign or missing token means another process took over: the holder
  * logs lock_lost, forgets the lock (it never removes a file it does not own) and calls onLost once. The timer is unref'd.
  *
@@ -31,12 +34,18 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { errnoCode } from "./audit.js";
 
-/** How often a holder refreshes its lock file. */
+/** Default MD_LOCK_HEARTBEAT_MS: how often a holder refreshes its lock file. */
 export const HEARTBEAT_MS = 5000;
-/** Default MD_LOCK_STALE_AFTER_MS: twelve missed heartbeats. */
+/** Smallest MD_LOCK_HEARTBEAT_MS: each beat reads and rewrites the lock file. */
+export const MIN_HEARTBEAT_MS = 100;
+/** Largest MD_LOCK_HEARTBEAT_MS: the longest timer delay Node accepts (a longer one is clamped to 1 ms). */
+export const MAX_HEARTBEAT_MS = 2_147_483_647;
+/** Default MD_LOCK_STALE_AFTER_MS: twelve missed default heartbeats. */
 export const DEFAULT_LOCK_STALE_AFTER_MS = 60_000;
-/** Smallest nonzero MD_LOCK_STALE_AFTER_MS, so a live holder that missed a beat or two is never taken for a dead one. */
-export const MIN_LOCK_STALE_AFTER_MS = 3 * HEARTBEAT_MS;
+/** Smallest nonzero MD_LOCK_STALE_AFTER_MS for a heartbeat interval: three beats, so a live holder that missed a beat or two is never taken for a dead one. */
+export const minLockStaleAfterMs = (heartbeatMs: number = HEARTBEAT_MS) => 3 * heartbeatMs;
+/** minLockStaleAfterMs for the default heartbeat. */
+export const MIN_LOCK_STALE_AFTER_MS = minLockStaleAfterMs();
 /** acquireLock settings. `log` receives single-line JSON operator events (default stderr); `now` is the clock for ages and heartbeats. */
 export type LockOptions = { staleAfterMs?: number; heartbeatMs?: number; log?: (line: string) => void; now?: () => number; onLost?: () => void };
 /** A lock this process holds: its token, the heartbeat timer and the beat in flight, if any. */
@@ -49,27 +58,52 @@ let exitHook = false;
 /** Operator guidance appended to lock errors. */
 export const LOCK_REMOVAL_HINT = "If no markdownify process is using this volume (for example after a crash or SIGKILL), remove MD_DATA_DIR/.lock and restart; see docs/MULTITENANT.md";
 /** How an existing lock will be treated, for error messages. */
-export const reclaimHint = (staleAfterMs: number) => staleAfterMs > 0 ? `A lock that is no longer refreshed is reclaimed automatically once it is older than ${staleAfterMs} ms (MD_LOCK_STALE_AFTER_MS) unless MD_LOCK_STALE_AFTER_MS=0.` : "Automatic reclaim is disabled (MD_LOCK_STALE_AFTER_MS=0).";
+export const reclaimHint = (staleAfterMs: number, threshold: number = staleAfterMs) => staleAfterMs <= 0 ? "Automatic reclaim is disabled (MD_LOCK_STALE_AFTER_MS=0)."
+  : threshold > staleAfterMs ? `A lock that is no longer refreshed is reclaimed automatically once it is older than ${threshold} ms (three heartbeats of its holder; MD_LOCK_STALE_AFTER_MS is ${staleAfterMs}) unless MD_LOCK_STALE_AFTER_MS=0.`
+  : `A lock that is no longer refreshed is reclaimed automatically once it is older than ${staleAfterMs} ms (MD_LOCK_STALE_AFTER_MS) unless MD_LOCK_STALE_AFTER_MS=0.`;
 /** The data directory's lock file already exists (and is not stale), or another contender reclaimed it first. */
 export class LockHeldError extends Error {}
-const lockError = (staleAfterMs: number) => new LockHeldError(`Data directory is in use: MD_DATA_DIR/.lock exists. Run one process per data volume; a running purge-owner --apply also holds this lock. ${reclaimHint(staleAfterMs)} ${LOCK_REMOVAL_HINT}`);
+const lockError = (staleAfterMs: number, threshold?: number) => new LockHeldError(`Data directory is in use: MD_DATA_DIR/.lock exists. Run one process per data volume; a running purge-owner --apply also holds this lock. ${reclaimHint(staleAfterMs, threshold)} ${LOCK_REMOVAL_HINT}`);
+const validHeartbeat = (value: number) => Number.isSafeInteger(value) && value >= MIN_HEARTBEAT_MS && value <= MAX_HEARTBEAT_MS;
+/** The refresh interval a lock file records for its holder; HEARTBEAT_MS for an older or unreadable file. */
+const holderIntervalOf = (text: string) => { const value = Number(/^interval=(\d+)$/m.exec(text)?.[1]); return validHeartbeat(value) ? value : HEARTBEAT_MS; };
+/** Age a lock with these contents must exceed before it is reclaimed: staleAfterMs, but never under three of its holder's heartbeats. */
+const reclaimThreshold = (staleAfterMs: number, text: string) => Math.max(staleAfterMs, minLockStaleAfterMs(holderIntervalOf(text)));
 const tokenOf = (text: string) => { const token = (text.split("\n")[1] ?? "").trim(); return /^[0-9a-f-]{36}$/.test(token) ? token : null; };
 const defaultLog = (line: string) => { console.error(line); };
 
 /**
- * Parses MD_LOCK_STALE_AFTER_MS: unset gives DEFAULT_LOCK_STALE_AFTER_MS, 0 disables reclaim, anything else must be a
- * safe integer of at least MIN_LOCK_STALE_AFTER_MS. Throws an Error naming the variable.
+ * Parses MD_LOCK_HEARTBEAT_MS: unset gives HEARTBEAT_MS, anything else must be an integer from MIN_HEARTBEAT_MS to
+ * MAX_HEARTBEAT_MS. Throws an Error naming the variable.
  */
-export function parseLockStaleAfterMs(raw: string | undefined) {
-  if (raw === undefined) return DEFAULT_LOCK_STALE_AFTER_MS;
+export function parseLockHeartbeatMs(raw: string | undefined) {
+  if (raw === undefined) return HEARTBEAT_MS;
   const value = Number(raw);
-  if (!raw.trim() || !Number.isSafeInteger(value) || (value !== 0 && value < MIN_LOCK_STALE_AFTER_MS)) throw new Error(`MD_LOCK_STALE_AFTER_MS must be 0 (never reclaim) or an integer of at least ${MIN_LOCK_STALE_AFTER_MS}`);
+  if (!raw.trim() || !validHeartbeat(value)) throw new Error(`MD_LOCK_HEARTBEAT_MS must be an integer from ${MIN_HEARTBEAT_MS} to ${MAX_HEARTBEAT_MS}`);
   return value;
 }
-/** Milliseconds since the data directory's `.lock` was last modified (fs mtime, as reclaim judges it), or undefined when unlocked. */
-export async function lockAge(dataDir: string, now: () => number = Date.now) {
-  try { return Math.floor(now() - (await fs.lstat(path.join(await fs.realpath(dataDir), ".lock"))).mtimeMs); }
-  catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined; throw error; }
+/**
+ * Parses MD_LOCK_STALE_AFTER_MS for a heartbeat interval (parseLockHeartbeatMs): unset gives
+ * DEFAULT_LOCK_STALE_AFTER_MS, 0 disables reclaim, anything else must be a safe integer of at least three heartbeats
+ * (minLockStaleAfterMs). The default is held to the same floor, so a long heartbeat needs an explicit threshold.
+ * Throws an Error naming the variable.
+ */
+export function parseLockStaleAfterMs(raw: string | undefined, heartbeatMs: number = HEARTBEAT_MS) {
+  const minimum = minLockStaleAfterMs(heartbeatMs);
+  const value = raw === undefined ? DEFAULT_LOCK_STALE_AFTER_MS : Number(raw);
+  if ((raw !== undefined && !raw.trim()) || !Number.isSafeInteger(value) || (value !== 0 && value < minimum)) throw new Error(`MD_LOCK_STALE_AFTER_MS must be 0 (never reclaim) or an integer of at least ${minimum}${heartbeatMs === HEARTBEAT_MS ? "" : ` (three heartbeats of MD_LOCK_HEARTBEAT_MS=${heartbeatMs})`}`);
+  return value;
+}
+/**
+ * How reclaim would judge the data directory's `.lock`, or undefined when unlocked: `age` is the time since it was last
+ * modified (fs mtime) and `threshold` the age it must exceed to count as stale (staleAfterMs, but never under three of
+ * its holder's heartbeats).
+ */
+export async function lockStaleness(dataDir: string, staleAfterMs: number, now: () => number = Date.now) {
+  try {
+    const target = path.join(await fs.realpath(dataDir), ".lock"), text = await fs.readFile(target, "utf8");
+    return { age: Math.floor(now() - (await fs.lstat(target)).mtimeMs), threshold: reclaimThreshold(staleAfterMs, text) };
+  } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined; throw error; }
 }
 /** The contents of an existing lock, or undefined when the data directory is unlocked. The PID is informational only. */
 export async function readLock(dataDir: string) {
@@ -86,8 +120,11 @@ export async function readLock(dataDir: string) {
 async function claimStale(target: string, staleAfterMs: number, now: () => number) {
   if (staleAfterMs <= 0) throw lockError(staleAfterMs);
   const missing = (error: unknown) => { if ((error as NodeJS.ErrnoException).code === "ENOENT") throw lockError(staleAfterMs); throw error; };
+  // Contents first, then the stat that is verified after the move: a holder that replaced the file in between has a
+  // fresh mtime and is refused on age alone.
+  const threshold = reclaimThreshold(staleAfterMs, await fs.readFile(target, "utf8").catch(missing));
   const before = await fs.lstat(target).catch(missing), age = Math.floor(now() - before.mtimeMs);
-  if (age <= staleAfterMs) throw lockError(staleAfterMs);
+  if (age <= threshold) throw lockError(staleAfterMs, threshold);
   const moved = `${target}.${randomUUID()}.stale`;
   await fs.rename(target, moved).catch(missing);
   const after = await fs.lstat(moved).catch(missing);
@@ -124,7 +161,7 @@ const stop = (state: Held) => { state.stopped = true; if (state.timer) clearInte
 export async function acquireLock(dataDir: string, options: LockOptions = {}) {
   const { staleAfterMs = DEFAULT_LOCK_STALE_AFTER_MS, heartbeatMs = HEARTBEAT_MS, log = defaultLog, now = Date.now, onLost } = options;
   const real = await fs.realpath(dataDir), target = path.join(real, ".lock"), token = randomUUID();
-  const contents = () => `${process.pid}\n${token}\nheartbeat=${now()}\n`;
+  const contents = () => `${process.pid}\n${token}\nheartbeat=${now()}\ninterval=${heartbeatMs}\n`;
   const create = () => fs.writeFile(target, contents(), { flag: "wx", mode: 0o600 });
   try { await create(); }
   catch (error) {

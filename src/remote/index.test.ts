@@ -111,7 +111,8 @@ describe("remote entry point", () => {
   test.concurrent("serves /readyz and exits 0 after SIGTERM, releasing the data directory lock", withScope(async scope => {
     const server = scope.start({ port: await freePort(), dataDir: await scope.tempDir("markdownify-index-") });
     await ready(server);
-    expect(server.output().stderr).toContain(`listening on 127.0.0.1:${server.port}`);
+    // The server answers /readyz before this process has read its stderr pipe, so wait for the line.
+    await until(() => server.output().stderr.includes(`listening on 127.0.0.1:${server.port}`), "the listening line on stderr");
     expect((await fetch(`http://127.0.0.1:${server.port}/livez`)).status).toBe(200);
     expect(await fs.stat(path.join(server.dataDir, ".lock"))).toBeTruthy();
     server.child.kill("SIGTERM");
@@ -181,33 +182,29 @@ describe("remote entry point", () => {
     }), TEST_TIMEOUT);
   });
 
-  describe("invalid configuration", () => {
+  test.concurrent("invalid configuration exits 1 with one line naming the variable, no secret and no storage touched", withScope(async scope => {
     const secret = "short-but-secret-value";
-    test.concurrent.each([
+    const cases: readonly (readonly [string, Record<string, string | undefined>, string])[] = [
       ["MD_API_KEY is missing", { MD_API_KEY: undefined }, "MD_API_KEY"],
       ["MD_API_KEY is too short", { MD_API_KEY: secret }, "MD_API_KEY"],
       ["MD_PORT is not a number", { MD_PORT: "not-a-port" }, "MD_PORT"],
       ["MD_SHUTDOWN_TIMEOUT_MS is not a number", { MD_SHUTDOWN_TIMEOUT_MS: "abc" }, "MD_SHUTDOWN_TIMEOUT_MS"],
-    ] as const)("exits 1 naming the variable, without echoing secrets, when %s", (_label, env, variable) => withScope(async scope => {
+      ["MD_API_KEY and MD_AUTH_FILE are both set", { MD_AUTH_FILE: "/nonexistent/registry.json" }, "MD_AUTH_FILE"],
+    ];
+    // One server per case, all started at once.
+    await Promise.all(cases.map(async ([label, env, variable]) => {
       const dataDir = await scope.tempDir("markdownify-index-");
       const server = scope.start({ port: await freePort(), dataDir, env });
-      expect((await terminated(server)).code).toBe(1);
+      expect((await terminated(server)).code, label).toBe(1);
       const { stderr, stdout } = server.output();
-      expect(stderr).toContain(variable);
-      expect(stderr.trim().split("\n")).toHaveLength(1);
-      for (const value of [secret, API_KEY]) expect(stderr + stdout).not.toContain(value);
-      expect(stderr + stdout).not.toMatch(/\n\s+at /);
+      expect(stderr, label).toContain(variable);
+      expect(stderr.trim().split("\n"), label).toHaveLength(1);
+      for (const value of [secret, API_KEY]) expect(stderr + stdout, label).not.toContain(value);
+      expect(stderr + stdout, label).not.toMatch(/\n\s+at /);
       // Configuration is validated before any storage is touched.
-      expect(await fs.readdir(dataDir)).toEqual([]);
-    })(), TEST_TIMEOUT);
-
-    test.concurrent("MD_API_KEY and MD_AUTH_FILE together are rejected without printing the key", withScope(async scope => {
-      const server = scope.start({ port: await freePort(), dataDir: await scope.tempDir("markdownify-index-"), env: { MD_AUTH_FILE: "/nonexistent/registry.json" } });
-      expect((await terminated(server)).code).toBe(1);
-      expect(server.output().stderr).toContain("MD_AUTH_FILE");
-      expect(server.output().stderr).not.toContain(API_KEY);
-    }), TEST_TIMEOUT);
-  });
+      expect(await fs.readdir(dataDir), label).toEqual([]);
+    }));
+  }), TEST_TIMEOUT);
 
   test.concurrent("SIGTERM during an in-flight conversion fails the job as CONVERSION_INTERRUPTED, exits 0, and the next start serves that state", withScope(async scope => {
     const scratch = await scope.tempDir("markdownify-index-scratch-"), dataDir = await scope.tempDir("markdownify-index-");
@@ -238,7 +235,8 @@ describe("remote entry point", () => {
   test.concurrent("a SIGKILLed server's lock is reclaimed once stale, so a restart recovers without manual removal, and the old holder would be fenced", withScope(async scope => {
     const scratch = await scope.tempDir("markdownify-index-scratch-"), dataDir = await scope.tempDir("markdownify-index-"), lock = path.join(dataDir, ".lock");
     const { script, pidFile } = await scope.hangingConverter(scratch);
-    const env = { MD_LOCK_STALE_AFTER_MS: "15000" };
+    // A 200 ms heartbeat allows a 3 s reclaim threshold (at least three heartbeats) and fences within a beat.
+    const env = { MD_LOCK_HEARTBEAT_MS: "200", MD_LOCK_STALE_AFTER_MS: "3000" };
     const first = scope.start({ port: await freePort(), dataDir, converter: script, env });
     await ready(first);
     const id = await startRunningJob(first, pidFile);
@@ -249,10 +247,12 @@ describe("remote entry point", () => {
     expect((await terminated(disabled)).code).toBe(1);
     expect(disabled.output().stderr).toContain("Automatic reclaim is disabled (MD_LOCK_STALE_AFTER_MS=0)");
     expect(disabled.output().stderr).toContain("remove MD_DATA_DIR/.lock");
-    // A leftover younger than the threshold is refused too, and the hint says when it will be reclaimed.
+    // A leftover younger than the threshold is refused too, and the hint says when it will be reclaimed. The lock
+    // is dated ahead so it stays young however long this start takes.
+    const ahead = new Date(Date.now() + 60_000); await fs.utimes(lock, ahead, ahead);
     const early = scope.start({ port: await freePort(), dataDir, converter: script, env });
     expect((await terminated(early)).code).toBe(1);
-    expect(early.output().stderr).toContain("older than 15000 ms (MD_LOCK_STALE_AFTER_MS) unless MD_LOCK_STALE_AFTER_MS=0");
+    expect(early.output().stderr).toContain("older than 3000 ms (MD_LOCK_STALE_AFTER_MS) unless MD_LOCK_STALE_AFTER_MS=0");
     // Age the crashed holder's lock past the threshold instead of waiting for it.
     const then = new Date(Date.now() - 60_000); await fs.utimes(lock, then, then);
 
@@ -268,11 +268,17 @@ describe("remote entry point", () => {
       const status = await call<{ status: string; error_info: { code: string; retryable: boolean } }>("get_conversion_status", { job_id: id });
       expect(status).toMatchObject({ status: "failed", error_info: { code: "CONVERSION_INTERRUPTED", retryable: true } });
     } finally { await client.close(); }
-    // Fencing: once another process owns the lock, the next heartbeat (within 5 s) stops this server with exit 1 and
-    // leaves the other process's lock in place.
+    // Fencing: once another process owns the lock, the next heartbeat (200 ms here) stops this server with exit 1 and
+    // leaves the other process's lock in place. A beat that read its own token just before the foreign lock was
+    // written renames its refresh over it, so the foreign lock is written again until the server has seen it.
     const foreign = "4242\n00000000-0000-0000-0000-000000000000\n";
-    await fs.writeFile(lock, foreign);
-    expect(await terminated(second, 15_000)).toEqual({ code: 1, signal: null });
+    // The 4 s limit is under the default 5 s heartbeat: it fails if MD_LOCK_HEARTBEAT_MS were ignored.
+    let exited = false; const exit = terminated(second, 4000).finally(() => { exited = true; });
+    await waitFor(async () => {
+      if (!exited && await fs.readFile(lock, "utf8").catch(() => "") !== foreign) await fs.writeFile(lock, foreign);
+      return exited;
+    }, { timeoutMs: 4000, intervalMs: 10, label: "the fenced server to exit" });
+    expect(await exit).toEqual({ code: 1, signal: null });
     expect(second.output().stderr).toContain('{"event":"lock_lost"}');
     expect(await fs.readFile(lock, "utf8")).toBe(foreign);
     expect(second.output().stderr).not.toContain(API_KEY);

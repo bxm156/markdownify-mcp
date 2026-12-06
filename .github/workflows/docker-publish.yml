@@ -107,17 +107,8 @@ jobs:
             org.opencontainers.image.title=Markdownify remote MCP
             org.opencontainers.image.description=Authenticated temporary uploads and isolated agent Markdown conversion jobs
             org.opencontainers.image.licenses=MIT
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.2
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
-      # Pin the Node the smoke scripts and Node-subprocess tests spawn; the runner default drifts.
-      # The published image runs Node 24 (Dockerfile.remote's NODE_IMAGE default), so test on that one.
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
+      # Bun, Node and Python at the versions in mise.toml.
+      - uses: jdx/mise-action@v5
       # Parity with remote-mvp.yml. Before the image is pushed, this job repeats the source checks that are
       # cheap or that exercise what ships: typecheck, MD_* docs check, assert guard, bash -n and shellcheck,
       # remote and full tests (MD_TEST_NETWORK=1), the converter, JWT (also with --throw-deprecation) and LiteLLM
