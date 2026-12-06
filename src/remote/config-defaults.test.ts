@@ -126,7 +126,7 @@ test("MD_LOCK_STALE_AFTER_MS defaults to 60 s, accepts 0 (never reclaim) or at l
   // Below three heartbeats a live holder could be taken for a dead one.
   for (const raw of ["", " ", "-1", "1", "14999", "1.5", "abc", "NaN", "Infinity"]) expect(() => loadConfig({ ...env, MD_LOCK_STALE_AFTER_MS: raw }), JSON.stringify(raw)).toThrow("MD_LOCK_STALE_AFTER_MS must be 0 (never reclaim) or an integer of at least 15000");
 });
-test("MD_LOCK_HEARTBEAT_MS defaults to 5 s, is at least 100 ms, and moves the floor of the reclaim threshold to three heartbeats", () => {
+test("MD_LOCK_HEARTBEAT_MS defaults to 5 s, is 100 ms to the longest timer delay, and moves the floor of the reclaim threshold to three heartbeats", () => {
   const defaults = loadConfig(env);
   expect([HEARTBEAT_MS, MIN_HEARTBEAT_MS, defaults.lockHeartbeatMs]).toEqual([5000, 100, 5000]);
   // A shorter heartbeat allows a shorter threshold and changes nothing else.
@@ -139,5 +139,7 @@ test("MD_LOCK_HEARTBEAT_MS defaults to 5 s, is at least 100 ms, and moves the fl
   // A long heartbeat needs an explicit threshold: the 60 s default would be under three beats.
   expect(() => loadConfig({ ...env, MD_LOCK_HEARTBEAT_MS: "30000" })).toThrow("MD_LOCK_STALE_AFTER_MS must be 0 (never reclaim) or an integer of at least 90000 (three heartbeats of MD_LOCK_HEARTBEAT_MS=30000)");
   expect(loadConfig({ ...env, MD_LOCK_HEARTBEAT_MS: "30000", MD_LOCK_STALE_AFTER_MS: "90000" }).lockHeartbeatMs).toBe(30_000);
-  for (const raw of ["", " ", "0", "-1", "99", "1.5", "abc", "NaN", "Infinity"]) expect(() => loadConfig({ ...env, MD_LOCK_HEARTBEAT_MS: raw }), JSON.stringify(raw)).toThrow("MD_LOCK_HEARTBEAT_MS must be an integer of at least 100");
+  // Above the longest timer delay Node would run the heartbeat every millisecond.
+  expect(loadConfig({ ...env, MD_LOCK_HEARTBEAT_MS: "2147483647", MD_LOCK_STALE_AFTER_MS: "0" }).lockHeartbeatMs).toBe(2_147_483_647);
+  for (const raw of ["", " ", "0", "-1", "99", "1.5", "abc", "NaN", "Infinity", "2147483648"]) expect(() => loadConfig({ ...env, MD_LOCK_HEARTBEAT_MS: raw, MD_LOCK_STALE_AFTER_MS: "0" }), JSON.stringify(raw)).toThrow("MD_LOCK_HEARTBEAT_MS must be an integer from 100 to 2147483647");
 });

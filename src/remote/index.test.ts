@@ -111,7 +111,8 @@ describe("remote entry point", () => {
   test.concurrent("serves /readyz and exits 0 after SIGTERM, releasing the data directory lock", withScope(async scope => {
     const server = scope.start({ port: await freePort(), dataDir: await scope.tempDir("markdownify-index-") });
     await ready(server);
-    expect(server.output().stderr).toContain(`listening on 127.0.0.1:${server.port}`);
+    // The server answers /readyz before this process has read its stderr pipe, so wait for the line.
+    await until(() => server.output().stderr.includes(`listening on 127.0.0.1:${server.port}`), "the listening line on stderr");
     expect((await fetch(`http://127.0.0.1:${server.port}/livez`)).status).toBe(200);
     expect(await fs.stat(path.join(server.dataDir, ".lock"))).toBeTruthy();
     server.child.kill("SIGTERM");

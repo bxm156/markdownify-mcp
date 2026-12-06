@@ -39,12 +39,12 @@ const errno = (code: string) => Object.assign(new Error(code), { code });
 const strays = async (directory: string) => (await fs.readdir(directory)).filter(name => name.startsWith(".lock."));
 
 describe("data-directory lock", () => {
-  test("the defaults are a 5 s heartbeat and a 60 s reclaim threshold, and a new lock carries pid, token and heartbeat", async () => {
+  test("the defaults are a 5 s heartbeat and a 60 s reclaim threshold, and a new lock carries pid, token, heartbeat and interval", async () => {
     expect([HEARTBEAT_MS, DEFAULT_LOCK_STALE_AFTER_MS]).toEqual([5000, 60_000]);
     const directory = await dataDir();
     await acquire(directory, { now: () => 1234 });
     const text = await fs.readFile(lockFile(directory), "utf8");
-    expect(text).toMatch(new RegExp(`^${process.pid}\\n[0-9a-f-]{36}\\nheartbeat=1234\\n$`));
+    expect(text).toMatch(new RegExp(`^${process.pid}\\n[0-9a-f-]{36}\\nheartbeat=1234\\ninterval=3600000\\n$`));
     expect((await fs.stat(lockFile(directory))).mode & 0o777).toBe(0o600);
     expect(await readLock(directory)).toEqual({ pid: process.pid, token: text.split("\n")[1] });
   });
@@ -362,6 +362,38 @@ describe("purge-owner and the lock", () => {
       expect(lines.map(line => JSON.parse(line).event)).toEqual(["stale_lock_reclaimed", "lock_lost"]);
       expect(await tokenIn(directory)).toBe(FOREIGN);
     } finally { gate.restore(); }
+  });
+
+  test("a lock is never reclaimed before three of its holder's own heartbeats, whatever the contender's threshold", async () => {
+    // A contender with a short heartbeat and threshold (tests, or a misconfigured second service) must not take the
+    // lock of a live holder that refreshes every 5 s: the floor comes from the interval the holder wrote.
+    const holder = async (directory: string, lines: string, ageMs: number) => {
+      await fs.writeFile(lockFile(directory), lines, { mode: 0o600 });
+      const then = new Date(Date.now() - ageMs); await fs.utimes(lockFile(directory), then, then);
+    };
+    for (const [label, lines, floor] of [
+      ["a default holder", `4242\n${FOREIGN}\nheartbeat=1\ninterval=5000\n`, 15_000],
+      ["a legacy lock without an interval", `4242\n${FOREIGN}\n`, 15_000],
+      ["a slow holder", `4242\n${FOREIGN}\nheartbeat=1\ninterval=20000\n`, 60_000],
+      ["an unusable interval, read as the default", `4242\n${FOREIGN}\nheartbeat=1\ninterval=1\n`, 15_000],
+    ] as const) {
+      const { directory } = await volume();
+      await holder(directory, lines, floor - 5000);
+      const error = await acquireLock(directory, { staleAfterMs: 600, heartbeatMs: 200, log: () => {} }).catch(caught => caught);
+      expect(error, label).toBeInstanceOf(LockHeldError);
+      expect(error.message, label).toContain(`older than ${floor} ms (three heartbeats of its holder; MD_LOCK_STALE_AFTER_MS is 600)`);
+      expect(await fs.readFile(lockFile(directory), "utf8"), label).toBe(lines);
+      // The purge dry run judges the lock the same way.
+      await expect(purgeOwnerJobs(directory, alice, false, { staleAfterMs: 600, log: () => {} }), label).rejects.toThrow(`older than ${floor} ms (three heartbeats of its holder`);
+      // Past the holder's floor it is reclaimed.
+      await holder(directory, lines, floor + 5000);
+      const { events } = await acquire(directory, { staleAfterMs: 600, heartbeatMs: 200 });
+      expect(events(), label).toEqual([{ event: "stale_lock_reclaimed", age_ms: expect.any(Number) }]);
+    }
+    // A fast holder is reclaimed at the contender's own threshold.
+    const directory = await dataDir();
+    await holder(directory, `4242\n${FOREIGN}\nheartbeat=1\ninterval=200\n`, 2000);
+    expect((await acquire(directory, { staleAfterMs: 600, heartbeatMs: 200 })).events()).toHaveLength(1);
   });
 
   test("a dry run proceeds read-only past a stale lock with one note, and leaves the lock exactly as it was", async () => {

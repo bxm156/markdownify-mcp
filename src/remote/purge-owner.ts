@@ -11,7 +11,7 @@ import path from "node:path";
 import { errnoCode } from "./audit.js";
 import { WINDOWS_UNSUPPORTED_MESSAGE } from "./config.js";
 import { validatePrincipal, type Principal } from "./identity.js";
-import { DEFAULT_LOCK_STALE_AFTER_MS, LOCK_REMOVAL_HINT, LockHeldError, acquireLock, lockAge, parseLockHeartbeatMs, parseLockStaleAfterMs, reclaimHint, releaseLock, type LockOptions } from "./lock.js";
+import { DEFAULT_LOCK_STALE_AFTER_MS, LOCK_REMOVAL_HINT, LockHeldError, acquireLock, lockStaleness, parseLockHeartbeatMs, parseLockStaleAfterMs, reclaimHint, releaseLock, type LockOptions } from "./lock.js";
 
 /** One owned job. bytes sums its directory's entries (null if unreadable); code is an errno-style code when deletion failed. */
 export type PurgedJob = { job_id: string; status: string; bytes: number | null; result: "listed" | "deleted" | "failed"; code?: string };
@@ -46,10 +46,11 @@ export async function purgeOwnerJobs(dataDir: string, owner: Principal, apply = 
   const staleAfterMs = lock.staleAfterMs ?? DEFAULT_LOCK_STALE_AFTER_MS;
   const locked = () => new PurgeRefused(`A lock file exists (MD_DATA_DIR/.lock). Stop the service if it is running. ${reclaimHint(staleAfterMs)} ${LOCK_REMOVAL_HINT}`);
   if (!apply) {
-    const age = await lockAge(root, lock.now);
-    if (age !== undefined) {
-      if (staleAfterMs <= 0 || age <= staleAfterMs) throw locked();
-      (lock.log ?? (line => { console.error(line); }))(`Note: MD_DATA_DIR/.lock was last refreshed ${age} ms ago (older than MD_LOCK_STALE_AFTER_MS=${staleAfterMs}), so its holder is presumed dead; listing read-only. --apply reclaims it.`);
+    const found = await lockStaleness(root, staleAfterMs, lock.now);
+    if (found !== undefined) {
+      const { age, threshold } = found;
+      if (staleAfterMs <= 0 || age <= threshold) throw new PurgeRefused(`A lock file exists (MD_DATA_DIR/.lock). Stop the service if it is running. ${reclaimHint(staleAfterMs, threshold)} ${LOCK_REMOVAL_HINT}`);
+      (lock.log ?? (line => { console.error(line); }))(`Note: MD_DATA_DIR/.lock was last refreshed ${age} ms ago (older than ${threshold > staleAfterMs ? `${threshold} ms, three heartbeats of its holder` : `MD_LOCK_STALE_AFTER_MS=${staleAfterMs}`}), so its holder is presumed dead; listing read-only. --apply reclaims it.`);
     }
     return scan(root, candidates, owner, false);
   }
