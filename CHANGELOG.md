@@ -46,9 +46,11 @@ These changes can break an existing setup or change observable behaviour:
 - The example client `examples/upload-and-convert.ts`, also shipped compiled in the image ([#58](https://github.com/bxm156/markdownify-mcp/pull/58), [#71](https://github.com/bxm156/markdownify-mcp/pull/71)).
 - Documentation site on GitHub Pages ([#24](https://github.com/bxm156/markdownify-mcp/pull/24)).
 - Release tags `vX.Y.Z` publish versioned images and a GitHub Release; this changelog.
+- `mise.toml` pins Bun, Node and Python for local work and CI (`mise install`) ([#86](https://github.com/bxm156/markdownify-mcp/pull/86)).
 
 ### Changed
 
+- CI runs the tests and smokes on Linux amd64 and arm64 and no longer builds an image; images are built only by the release workflow ([#86](https://github.com/bxm156/markdownify-mcp/pull/86), [#87](https://github.com/bxm156/markdownify-mcp/pull/87)).
 - Container images are published for releases only. `latest` is now the newest release instead of the newest
   `main` commit, and per-commit `sha-<commit>` tags are no longer pushed.
 - Linux is now the only supported and tested platform for the stdio server. The Windows code (`setup.bat`,
