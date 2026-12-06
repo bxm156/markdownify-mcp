@@ -12,10 +12,9 @@
  * - Temporary files live in a per-call mkdtemp directory that is removed
  *   when the call settles, whether it succeeds or fails.
  * - External tools run through runTool (spawn, no shell), so arguments are
- *   never shell-interpreted. On POSIX each run gets its own process group,
- *   and the whole group (git processes repomix starts included) is killed
- *   with SIGKILL after converterTimeoutMs(); on Windows `taskkill /T /F`
- *   kills the tree. Runs still in progress are tracked so the entry point
+ *   never shell-interpreted. Each run gets its own process group, and the
+ *   whole group (git processes repomix starts included) is killed with
+ *   SIGKILL after converterTimeoutMs(). Runs still in progress are tracked so the entry point
  *   can kill them when the server is stopped (killActiveTools).
  * - markitdown and repomix run with TMPDIR/TEMP/TMP pointing at the call's
  *   private staging directory, which is removed when the run settles, so
@@ -24,7 +23,7 @@
  *   (branch) and validateRepoUrl (host allowlist + address pre-check).
  * Must run under Node and Bun.
  */
-import { spawn, spawnSync, type ChildProcess } from "child_process";
+import { spawn, type ChildProcess } from "child_process";
 import path from "path";
 import fs from "fs";
 import os from "os";
@@ -76,12 +75,6 @@ export function converterTimeoutMs(): number {
     : CONVERTER_TIMEOUT_MS;
 }
 
-/**
- * Whether external tools get their own process group. Windows has no POSIX
- * process groups (and `detached` would open a console window there).
- */
-const USE_PROCESS_GROUPS = process.platform !== "win32";
-
 /** What runTool resolves with: the tool's decoded stdout and stderr. */
 type ToolOutput = { stdout: string; stderr: string };
 
@@ -102,67 +95,22 @@ type ToolError = Error & {
 /** The part of a ChildProcess that killProcessTree needs. */
 type KillableChild = Pick<ChildProcess, "pid" | "kill">;
 
-/** Runs taskkill with `args` and reports whether it exited 0. */
-type TaskkillRunner = (args: string[]) => boolean;
-
-/** taskkill.exe from the Windows directory, not whatever a PATH search finds first. */
-function taskkillPath(): string {
-  // Windows environment names are case-insensitive, so this also finds SYSTEMROOT.
-  const systemRoot = process.env.SystemRoot;
-  return systemRoot ? path.win32.join(systemRoot, "System32", "taskkill.exe") : "taskkill.exe";
-}
-
-/** The real TaskkillRunner: synchronous (usable from an "exit" handler), no shell, bounded. */
-const runTaskkill: TaskkillRunner = (args) => {
-  const result = spawnSync(taskkillPath(), args, {
-    stdio: "ignore",
-    windowsHide: true,
-    timeout: 10_000,
-  });
-  return result.error === undefined && result.status === 0;
-};
-
-/**
- * Test seams for killProcessTree's Windows branch, which cannot run on the
- * POSIX CI hosts: `platform` overrides process.platform and `taskkill`
- * replaces the real taskkill run. Production code never sets them; tests
- * must delete them afterwards.
- */
-export const _processKillTestHooks: {
-  platform?: NodeJS.Platform;
-  taskkill?: TaskkillRunner;
-} = {};
-
 /**
  * SIGKILLs `child` and every process it started, synchronously.
  *
- * POSIX: kills the child's process group (it was spawned as a group
- * leader), so grandchildren such as the `git` processes repomix starts die
- * with it. The group id cannot have been reused here: Linux and the BSDs do
- * not hand out a pid while it is still some live process's group id.
- * Windows: runs `taskkill /T /F /PID <pid>`, which ends the child and its
- * descendants. In both cases it falls back to killing only the direct child
- * when the tree kill fails (the group is already gone, taskkill is missing
- * or exits non-zero).
+ * Kills the child's process group (it was spawned as a group leader), so
+ * grandchildren such as the `git` processes repomix starts die with it. The
+ * group id cannot have been reused here: Linux and the BSDs do not hand out
+ * a pid while it is still some live process's group id. Falls back to
+ * killing only the direct child when the group is already gone.
  */
 export function killProcessTree(child: KillableChild): void {
-  const platform = _processKillTestHooks.platform ?? process.platform;
   if (child.pid !== undefined) {
-    if (platform === "win32") {
-      try {
-        if ((_processKillTestHooks.taskkill ?? runTaskkill)(["/T", "/F", "/PID", String(child.pid)])) {
-          return;
-        }
-      } catch {
-        // Fall back to the direct child below.
-      }
-    } else {
-      try {
-        process.kill(-child.pid, "SIGKILL");
-        return;
-      } catch {
-        // Fall back to the direct child below.
-      }
+    try {
+      process.kill(-child.pid, "SIGKILL");
+      return;
+    } catch {
+      // Fall back to the direct child below.
     }
   }
   try {
@@ -220,10 +168,10 @@ function runTool(
     let child: ChildProcess;
     try {
       child = spawn(file, args, {
-        detached: USE_PROCESS_GROUPS,
+        // Its own process group, so a timeout can kill everything it started.
+        detached: true,
         env,
         stdio: ["ignore", "pipe", "pipe"],
-        windowsHide: true,
       });
     } catch (e: unknown) {
       reject(e);
@@ -299,14 +247,12 @@ function runTool(
   });
 }
 
-/** The markitdown that setup.sh, setup.bat and the Dockerfile install. */
+/** The markitdown that setup.sh and the Dockerfile install. */
 const MARKITDOWN_REQUIREMENT = "markitdown[all]==0.1.5";
 
 /** The command that installs the pinned markitdown into the project's .venv. */
 function markitdownSetupCommand(): string {
-  return process.platform === "win32"
-    ? `python -m venv .venv && .venv\\Scripts\\pip install "${MARKITDOWN_REQUIREMENT}"`
-    : `python3 -m venv .venv && .venv/bin/pip install "${MARKITDOWN_REQUIREMENT}"`;
+  return `python3 -m venv .venv && .venv/bin/pip install "${MARKITDOWN_REQUIREMENT}"`;
 }
 
 /**
@@ -346,7 +292,7 @@ export class Markdownify {
 
     let stdout: string;
     try {
-      // Bare command names are resolved against PATH (POSIX execvp / Windows search).
+      // Bare command names are resolved against PATH (execvp).
       // Non-zero exit codes reject; stderr alone does not (markitdown emits non-fatal
       // warnings from onnxruntime/pydub/etc. on a successful run).
       ({ stdout } = await runTool(markitdownPath, [filePath], {

@@ -1,10 +1,11 @@
 # CLAUDE.md (.github/workflows/)
 
 Guidance for agents editing CI. GitHub only runs `*.yml`/`*.yaml` here; this
-file is documentation. `mise.toml` at the repository root pins Bun 1.4.2, Node 24 and Python 3.12 for
+file is documentation. `mise.toml` at the repository root pins Bun 1.4.2, Node 24, Python 3.12 and uv for
 every workflow: each job that needs them runs `jdx/mise-action@v5` once (docs.yml with `install_args: python`),
-which installs them, caches them and puts their bin directories on PATH, so `pip`-installed tools
-(`markitdown`, `mkdocs`) are found too. Do not add `setup-bun`, `setup-node` or `setup-python` steps.
+which installs them, caches them and puts their bin directories on PATH, so installed Python tools
+(`markitdown`, `mkdocs`) are found too. Python packages are installed with `uv pip install --system ...` (several times
+faster than pip; docs.yml still uses pip). Do not add `setup-bun`, `setup-node`, `setup-python` or `setup-uv` steps.
 Also pinned everywhere:
 markitdown 0.1.5 (`markitdown[pdf,docx,xlsx,pptx]==0.1.5`), LiteLLM 1.104.0
 (`litellm[mcp]==1.104.0`). `Dockerfile.remote` takes the Node image from
@@ -21,69 +22,70 @@ ffmpeg, deliberately without a second Python toolchain. Change a pin in `mise.to
 every workflow and both Dockerfiles together. All
 workflows use `permissions: contents: read` unless stated.
 
+## checks.yml ("Checks")
+
+Reusable (`on: workflow_call` only): the source checks shared by `remote-mvp.yml` and `docker-publish.yml`,
+so a check added here gates pull requests and releases alike. Three parallel jobs; `tests` and `smokes` have a
+matrix over both supported architectures (`ubuntu-latest` = amd64, `ubuntu-24.04-arm` = arm64, `fail-fast: false`):
+
+- `tests` (15 min): checks that `node --version` on PATH is 24.x (Node-only tests would otherwise skip
+  silently); `bun install --frozen-lockfile --ignore-scripts`; `bun run typecheck`; `bun scripts/check-env-docs.ts`
+  (every `MD_*` in `src/remote` is in the `docs/REMOTE.md` table, and every `MD_*` or `process.env` read in
+  `src/*.ts` is in the README's "Stdio environment variables" table); an `ast`-based guard that fails on any
+  `assert` statement in `scripts/*.py` and `mkdocs_hooks.py` (`python -O` strips them, use `raise`);
+  markitdown; `bun run build`; full `bun test` with `MD_TEST_NETWORK=1`; the fixture generator test
+  (`create_remote_fixtures_test.py`, also under `-O`).
+- `smokes` (15 min): build, markitdown and LiteLLM in one `uv pip install`, then `remote-converter-smoke.ts`
+  and `jwt-http-smoke.ts` against the compiled Node server, the JWT smoke again with
+  `NODE_OPTIONS=--throw-deprecation` (inherited by the spawned server), the LiteLLM 1.104 anonymous health smoke
+  (`litellm-health-smoke.py`, also under `-O`) and `litellm_health_smoke_test.py` under `-O`.
+- `lint` (10 min, no toolchain): `bash -n` on `scripts/*.sh` and `setup.sh`; `shellcheck -x`;
+  `scripts/docker-smoke-test.test.sh` (no Docker needed); `docker compose config -q` for
+  compose.remote/multitenant/jwt using copies of `.env.*.example` and a placeholder `secrets/agents.json`.
+
+In the Actions UI the jobs appear as `checks / tests (ubuntu-latest)` and so on.
+
 ## remote-mvp.yml ("Remote MVP")
 
-Triggers: every `push` and `pull_request`. No secrets.
+Triggers: `pull_request` and `push` to `main` (a push to a PR branch would otherwise run everything twice; a
+branch without a PR gets no run). Concurrency group per workflow and ref with `cancel-in-progress: true`: a
+newer commit on the same PR or on `main` cancels the older run. No secrets.
 
-- Job `remote` (15 min, Node 24; the one required status check for branch protection): first checks that
-  `node --version` on PATH is 24.x (Node-only tests would otherwise skip
-  silently); `bun install --frozen-lockfile --ignore-scripts`;
-  `bun run typecheck` (tests, scripts, examples); `bun scripts/check-env-docs.ts`
-  (every `MD_*` in `src/remote` is in the `docs/REMOTE.md` table, and every `MD_*` or `process.env` read in `src/*.ts` is in the README's "Stdio environment variables" table); an `ast`-based guard that
-  fails on any `assert` statement in `scripts/*.py` and `mkdocs_hooks.py` (`python -O`
-  strips them, use `raise`);
-  `bun run build:remote`; `bun test src/remote`; install markitdown; `bun run
-  build`; full `bun test` with `MD_TEST_NETWORK=1`; fixture generator test
-  (`create_remote_fixtures_test.py`, also under `-O`); `remote-converter-smoke.ts`
-  and `jwt-http-smoke.ts` against the compiled Node server, then the JWT smoke again
-  with `NODE_OPTIONS=--throw-deprecation` (inherited by the spawned server); LiteLLM 1.104
-  anonymous health smoke (`litellm-health-smoke.py`, also under `-O`) and
-  `litellm_health_smoke_test.py` under `-O` (rejects 403, 500, timeout,
-  unexpected success). Then `docker build -f Dockerfile.remote --build-arg
-  NODE_IMAGE=node:24-bookworm-slim`, a check that `node -p process.version` in the
-  image is 24.x and `ldd /usr/local/bin/node` has no `not found`, and two
-  containers: single-key (`remote-http-smoke.ts` plus `examples/upload-and-convert.ts`
-  on `src/sample-data/test.pdf`) and a disposable three-agent registry
-  (`create-test-agent-registry.ts`, `multitenant-http-smoke.ts`, the example as agent "a").
-  Each container waits with `scripts/wait-for-container.sh <name>`, which needs
-  `/readyz` 200 and Docker HEALTHCHECK `healthy` (90 s default; dumps health log
-  and container logs on failure). Containers are removed by an `EXIT` trap.
-- Job `stdio-and-compose` (25 min): `bash -n` on `scripts/*.sh` and `setup.sh`;
-  `shellcheck -x`; `scripts/docker-smoke-test.test.sh` (no Docker needed);
-  `docker compose config -q` for compose.remote/multitenant/jwt using copies of
-  `.env.*.example` and a placeholder `secrets/agents.json`; then
-  `scripts/docker-smoke-test.sh` (builds the stdio `Dockerfile`, converts a PDF over stdio).
+- Job `checks`: calls `checks.yml`.
+- Job `remote` (`needs: [checks]`, `if: always()`): the one required status check for branch protection. It
+  fails unless the result is `success`, so a skipped or cancelled job cannot pass the gate. A cancelled
+  (superseded) run therefore shows a red `remote` on the old commit; that is expected. Keep the name; add a new
+  required job to its `needs`.
+
+No image is built for a pull request or for `main`. Both Dockerfiles are built and their containers tested only
+by `docker-publish.yml`, for a release tag, so a Dockerfile or entrypoint mistake shows up at release time:
+fix it on `main` and tag a new patch version.
 
 ## docker-publish.yml ("Docker Hub publication")
 
-Triggers: `push` to `main`, `push` of tags `v*.*.*`, and `workflow_dispatch`; job
-guarded by `github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')`.
-Concurrency group `dockerhub-publish` (main and tag runs share it), never cancelled, with
-`queue: max` so a pending release-tag run is not replaced by a newer main push. Jobs
-`test-and-publish` (25 min) and `release` (5 min). Checkout uses `fetch-depth: 0` (the tag
-checks need main and the earlier tags).
+Triggers: `push` of tags `v*.*.*`, and `workflow_dispatch` with the tag selected as the ref; job
+guarded by `startsWith(github.ref, 'refs/tags/v')`. Images are published for releases only: a push to `main`
+publishes nothing and does not start this workflow (remote-mvp.yml tests `main`).
+Concurrency group `dockerhub-publish`, never cancelled, with
+`queue: max` so a pending release-tag run is not replaced by a newer one. Jobs in order:
+`validate` (5 min, checkout with `fetch-depth: 0`: the tag checks need main and the earlier tags), `checks`
+(calls `checks.yml`), `publish` (20 min) and `release` (5 min), plus `stdio-image` on the side.
 
-- Step "Validate the release tag" (`id: release`) runs before the tests so a wrong tag fails
-  fast. A main run passes through. A `refs/tags/v*` run fails unless the tag is exactly
+- Job `validate`, step "Validate the release tag" (`id: release`), runs before the tests so a wrong tag fails
+  fast; its results are job outputs. The run fails unless the tag is exactly
   `vX.Y.Z`, equals `v` + `package.json`'s `version`, `CHANGELOG.md` has a `## [X.Y.Z] - `
   heading and the commit is on main (`git merge-base --is-ancestor HEAD origin/main`). It
-  outputs `version` and `newest_minor`, `newest_major`: whether X.Y.Z is the highest
-  `vX.Y.Z` tag on main (`git tag --merged origin/main`, `sort -V`) in its minor series and its
-  major series. A refused tag that stays on main counts too: delete it before retagging.
-- Step "Resolve image tags and labels" (`id: meta`, `docker/metadata-action@v6`, `flavor: latest=false`):
-  main -> `sha-<SHA>` and `latest`; a tag -> `X.Y.Z`, plus `X.Y` and `X` only when
-  `newest_minor` / `newest_major` are true, so a patch for an older line never moves them
-  backwards. `latest` is pushed by main runs only, never by a tag. It also generates the OCI
+  outputs `version` and `newest_minor`, `newest_major`, `newest`: whether X.Y.Z is the highest
+  `vX.Y.Z` tag on main (`git tag --merged origin/main`, `sort -V`) in its minor series, in its
+  major series and overall. A refused tag that stays on main counts too: delete it before retagging.
+- Job `publish`, step "Resolve image tags and labels" (`id: meta`, `docker/metadata-action@v6`, `flavor: latest=false`):
+  `X.Y.Z`, plus `X.Y`, `X` and `latest` only when `newest_minor` / `newest_major` / `newest` are
+  true, so a patch for an older line never moves them backwards. There is no per-commit (`sha-`) tag. It also generates the OCI
   labels (version, revision, created, source); title, description and license are passed
   explicitly because the generated ones would replace `Dockerfile.remote`'s.
 
-- Re-runs the cheap or image-relevant source checks (typecheck, env docs check,
-  assert guard, build, `MD_TEST_NETWORK=1 bun test`, converter/JWT/LiteLLM smokes
-  (JWT also with `NODE_OPTIONS=--throw-deprecation`),
-  `bash -n`, shellcheck, the stdio smoke's Docker-free test, fixture test, `docker compose config -q`
-  for the three compose files). It relies on remote-mvp.yml for `docker-smoke-test.sh`
-  (a second image build of the unpublished stdio Dockerfile), the single-key container
-  smoke, and the LiteLLM `-O` run and negative-path harness. Then it builds
+- The source checks are exactly `checks.yml`, the same as on every pull request. `publish` (mise installs only
+  Bun and Node) then builds
   `Dockerfile.remote` (linux/amd64, `VCS_REF=$GITHUB_SHA`, the labels from the meta step,
   tagged `markdownify-remote:publish-candidate` and with every Docker Hub tag, `load: true`,
   `push: false`) without registry credentials, checks that its `node` is 24.x and
@@ -91,15 +93,18 @@ checks need main and the earlier tags).
   disposable agents: the multitenant smoke, then `examples/upload-and-convert.ts` as
   agent "a" under Bun, under Node (`--experimental-strip-types`) and the compiled
   `examples/upload-and-convert.js` inside the image (`--network container:<name>`),
-  the same three runs as remote-mvp.yml's single-key step.
+  after a single-key container (`remote-http-smoke.ts` and the same three example runs). Each container waits
+  with `scripts/wait-for-container.sh <name>` (`/readyz` 200 and Docker HEALTHCHECK `healthy`, 90 s default) and
+  is removed by an `EXIT` trap.
+- Job `stdio-image` (`needs: validate`, 25 min, does not gate the release): `scripts/docker-smoke-test.sh`
+  builds the unpublished stdio `Dockerfile` and converts a PDF over stdio. It is the only place that image is built.
 - A "Check publication configuration" step sets `ready=true` only if secrets
   `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` exist, `IMAGE_NAME` is valid
-  (`bryanmarty/markdownify-mcp`), and, on main runs only, `main` has not advanced past
-  `$GITHUB_SHA` (`git ls-remote`). Otherwise it reports a skip in the step summary and stays green.
+  (`bryanmarty/markdownify-mcp`). Otherwise it reports a skip in the step summary and stays green.
 - Only then: `docker/login-action`, then `docker push` of each Docker Hub tag the build
   step already put on the tested image (output `published=true`). No rebuild after testing. Secrets are
   used only in the config check and the login step.
-- Job `release` (`needs: test-and-publish`; only for `refs/tags/v*` and only when the
+- Job `release` (`needs: [validate, publish]`; only for `refs/tags/v*` and only when the
   image was published) is the only job with `permissions: contents: write`. Its own step
   "Recheck that this is the newest release" (`id: newest`, checkout with `fetch-depth: 0`) decides
   from the tags as they are when the job runs whether X.Y.Z is the highest `vX.Y.Z` tag on main;
@@ -122,8 +127,8 @@ checks need main and the earlier tags).
    the link definitions at the bottom). Open a PR and merge it to `main`.
 2. Tag the merge commit and push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
 3. `docker-publish.yml` re-runs every check on the tag, refuses a tag that does not match
-   `package.json` or is not on `main`, pushes `X.Y.Z` (and `X.Y`, `X` when it is the newest of
-   that series; never the image tag `latest`, which follows `main`), then creates the GitHub
+   `package.json` or is not on `main`, pushes `X.Y.Z` (and `X.Y`, `X`, `latest` when it is the newest of
+   that series or the newest release), then creates the GitHub
    Release from the changelog section and moves the git tag `latest` when it is the newest release. A failed run can be retried
    with "Re-run jobs" or a `workflow_dispatch` selecting the tag; never move a pushed tag.
    Pre-release suffixes (`v1.3.0-rc.1`) are not supported.
@@ -133,7 +138,7 @@ checks need main and the earlier tags).
 Triggers: `pull_request` and `push` to `main`, both limited to `paths:`
 (docs, `mkdocs.yml`, `mkdocs_hooks.py`, README/SKILL/PLAN, LICENSE,
 `examples/**`, `compose*.yaml`, `.env*.example`, `Dockerfile.remote`,
-`scripts/**`, `src/remote/**`, `docker-publish.yml`, `docs.yml`,
+`scripts/**`, `src/remote/**`, `checks.yml`, `docker-publish.yml`, `docs.yml`,
 `remote-mvp.yml`), plus `workflow_dispatch`. Job `build` (10 min): Python 3.12 with
 pip cache, `pip install -r docs/requirements.txt`, `python mkdocs_hooks.py`,
 `mkdocs build --strict`; uploads the Pages artifact only on `main`. Job
@@ -142,24 +147,14 @@ cancel) has `pages: write`, `id-token: write`, environment `github-pages`, and
 runs `configure-pages` (`enablement: true`) and `deploy-pages`. Use the same
 checkout/setup-python majors as the other workflows.
 
-## cross-platform.yml ("Cross-platform")
-
-Triggers: every `push` and `pull_request`. Matrix `macos-latest`,
-`windows-latest`, `fail-fast: false`, 20 min. Installs real markitdown so
-converter tests run instead of skipping, checks `markitdown` and
-`Bun.which('markitdown')` resolve on PATH, then `bun run typecheck`, `bun run build`
-(so the platform-neutral chmod step runs on Windows) and the stdio tests only, which
-is every file in `src/*.test.ts`: `utils`, `Markdownify`, `download`, `server`,
-`tools`, `index`, `proxyWarning`.
-Remote tests (`src/remote`) are deliberately excluded: the remote server is Linux-only.
-
 ## Rules
 
 - Validate YAML locally: `uv run --no-project --with pyyaml python -c "import sys,yaml; [yaml.safe_load(open(f)) for f in sys.argv[1:]]" .github/workflows/*.yml`.
 - Keep LF line endings. Use `bun`, never npm/pnpm/yarn, in steps.
-- Do not add Windows (or macOS) runners for remote tests.
-- `docker-publish.yml` repeats most `remote-mvp.yml` checks before the push; when
-  you add a check that should gate publishing, add it to both.
+- Linux runners only (amd64 and arm64): no Windows or macOS jobs.
+- A check that should gate both pull requests and releases goes in `checks.yml`, once.
+- CI time: the required path is `max(tests, smokes, lint)` plus the `remote` gate. Do not add image builds to it. Put a new step in the job
+  that has the tools it needs and the most slack, and never run a suite twice.
 - A new script used in CI that affects docs (linked or documented) must also be
   added to the `paths:` filter in `docs.yml` (both `pull_request` and `push`).
 - Docker steps cannot run in the Claude cloud container. Say so in the PR

@@ -48,9 +48,8 @@ and its self-check.
   heading breaks inbound anchors; grep for them first.
 - Keep Markdown simple: tables and admonitions (`!!! note`) are fine, no raw HTML.
 - Use LF line endings (`.gitattributes` normalises text files to LF).
-- Platform support statement: the local stdio server runs on macOS, Linux and
-  Windows; the remote HTTP service is Linux-only (container image, refuses to
-  start on Windows). Keep REMOTE.md, CONTAINERS.md and README.md consistent with it.
+- Platform support statement: Linux is the only supported and tested platform for both servers; on macOS and
+  Windows people run the container images. The remote HTTP service refuses to start on Windows. Keep REMOTE.md, CONTAINERS.md and README.md consistent with it.
 
 ## Keep docs in sync with code
 

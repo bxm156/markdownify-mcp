@@ -26,7 +26,7 @@ const dataDir = await mkdtemp(path.join(os.tmpdir(), "markdownify-real-converter
 const jobs = new JobService({ dataDir, maxUploadBytes: 25 * 1024 * 1024, maxStorageBytes: 256 * 1024 * 1024, maxJobs: 10, retentionMs: 60_000, uploadTtlMs: 60_000, conversionTimeoutMs: 120_000, maxOutputBytes: 25 * 1024 * 1024, concurrency: 2 });
 try {
   const fixtures = path.join(dataDir, "fixtures");
-  const venvPython = path.resolve(process.platform === "win32" ? ".venv/Scripts/python.exe" : ".venv/bin/python");
+  const venvPython = path.resolve(".venv/bin/python");
   const python = process.env.PYTHON_PATH ?? (existsSync(venvPython) ? venvPython : "python");
   const generated = await promisify(execFile)(python, ["scripts/create-remote-fixtures.py", fixtures], { timeout: 30_000 });
   console.log(generated.stdout.trim());

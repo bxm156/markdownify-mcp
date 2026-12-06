@@ -20,8 +20,7 @@
   "files": [
     "dist",
     "preinstall.js",
-    "setup.sh",
-    "setup.bat"
+    "setup.sh"
   ],
   "scripts": {
     "build:remote": "bun ./node_modules/typescript/bin/tsc",
@@ -29,7 +28,7 @@
     "test:remote": "bun test src/remote",
     "test:converter": "bun scripts/remote-converter-smoke.ts",
     "test:http-smoke": "bun scripts/remote-http-smoke.ts",
-    "build": "tsc && node -e \"if (process.platform !== 'win32') for (const f of require('fs').readdirSync('dist')) if (f.endsWith('.js')) require('fs').chmodSync('dist/' + f, 0o755)\"",
+    "build": "tsc && chmod +x dist/*.js",
     "dev": "tsc --watch",
     "preinstall": "node preinstall.js",
     "prepublishOnly": "bun run build",

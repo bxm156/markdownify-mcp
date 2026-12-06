@@ -42,7 +42,7 @@ python3 -m venv .venv && .venv/bin/pip install 'markitdown[pdf,docx,xlsx,pptx]==
 ```
 
 `uv.lock` matches `pyproject.toml` (`uv lock --check` passes); if you change the Python dependencies, run `uv lock`
-and commit the lock with them. Windows: `setup.bat`, converter at `.venv\Scripts\markitdown.exe`.
+and commit the lock with them.
 
 ## Test layout
 
@@ -68,7 +68,7 @@ bun test src/Markdownify.test.ts           # a file
 bun test src/remote/errors.test.ts -t "output limit"   # -t / --test-name-pattern: regex on the full test name
 bun test --watch src/remote/config.test.ts # re-run on file change (= bun run test:watch for everything)
 bun test --bail                            # stop at the first failure
-bun test src/remote/jobs.test.ts --rerun-each 3        # flake hunting: runs each file 3 times (21 tests -> 63)
+bun test src/remote/jobs.test.ts --rerun-each 3        # flake hunting: runs each file 3 times
 bun test --randomize                       # random order; reproduce with --seed=<n>
 bun test --reporter=junit --reporter-outfile=junit.xml # per-file timings and skipped tests
 ```
@@ -82,8 +82,8 @@ TTY; use the junit reporter to see them. Expected noise: single-line JSON such a
 
 | Variable | Effect on tests |
 | --- | --- |
-| `MD_TEST_NETWORK=1` | Enables the 3 `Markdownify.fromRepo` git-clone tests (10 clones, run concurrently) in `src/Markdownify.test.ts` (clone public GitHub repos via repomix). Must be exactly `1`; anything else skips them. CI sets it in Remote MVP. |
-| `MARKITDOWN_PATH` | Converter used by the code and by the `converterTest` skip check. Point it at a missing file to force the converter tests to skip (`MARKITDOWN_PATH=/nonexistent bun test src/Markdownify.test.ts`: 8 skipped). Tests that set it themselves restore it. |
+| `MD_TEST_NETWORK=1` | Enables the `Markdownify.fromRepo` git-clone tests in `src/Markdownify.test.ts` (clone public GitHub repos via repomix). Must be exactly `1`; anything else skips them. CI sets it in Remote MVP. |
+| `MARKITDOWN_PATH` | Converter used by the code and by the `converterTest` skip check. Point it at a missing file to force the converter tests to skip (`MARKITDOWN_PATH=/nonexistent bun test src/Markdownify.test.ts`). Tests that set it themselves restore it. |
 | `TMPDIR` (`TEMP`, `TMP`) | Tests create temp dirs under `os.tmpdir()` and remove them; set `TMPDIR` to isolate a run. `src/Markdownify.test.ts` redirects all three to a private dir and asserts nothing is left behind. |
 | `REPOMIX_PATH`, `MD_ALLOWED_PATHS`, `MD_SHARE_DIR`, `HTTP(S)_PROXY` | Set and restored by individual stdio tests; leave them unset in your shell. |
 | `PYTHON_PATH` | Python used by `remote-converter-smoke.ts` for fixtures (default `.venv/bin/python`, then `python`). |
@@ -94,14 +94,13 @@ TTY; use the junit reporter to see them. Expected noise: single-line JSON such a
 
 | Skip | Condition | Where |
 | --- | --- | --- |
-| Git-clone tests (3) | `MD_TEST_NETWORK` is not `1` | `src/Markdownify.test.ts` |
-| Real-converter tests (5) | markitdown not found (same lookup as production) | `src/Markdownify.test.ts` |
-| Read-only data dir test (1) | running as root (`process.getuid() === 0`): root ignores mode bits. The Claude cloud container runs as root; GitHub runners do not, so CI executes it. | `src/remote/cleanup.test.ts` |
+| Git-clone tests | `MD_TEST_NETWORK` is not `1` | `src/Markdownify.test.ts` |
+| Real-converter tests | markitdown not found (same lookup as production) | `src/Markdownify.test.ts` |
+| Read-only data dir test | running as root (`process.getuid() === 0`): root ignores mode bits. The Claude cloud container runs as root; GitHub runners do not, so CI executes it. | `src/remote/cleanup.test.ts` |
 | Compiled entry points under node | no `node` on PATH | `src/remote/cleanup.test.ts` |
-| Symlink / FIFO / rename tests | `process.platform === "win32"` | `src/utils.test.ts`, `src/Markdownify.test.ts` |
 | `/proc/self/fd` variants | not Linux | `src/utils.test.ts` |
 
-A normal local run on Linux as root with `.venv` present shows 13 skips (12 network + 1 root).
+A normal local run on Linux as root with `.venv` present skips only the network tests and the root-only test.
 
 ## Type checking
 
@@ -217,25 +216,22 @@ Run it when `docs/`, `mkdocs.yml`, `mkdocs_hooks.py`, `README.md`, `SKILL.md`, `
 
 | Workflow | Trigger | Commands |
 | --- | --- | --- |
-| Remote MVP (`remote-mvp.yml`), job `remote` (required status check) | every push, PR; Node 24 | Node 24 check; `bun install --frozen-lockfile --ignore-scripts`; `bun run typecheck`; bare-assert grep; `bun run build:remote`; `bun test src/remote`; pip `markitdown[pdf,docx,xlsx,pptx]==0.1.5`; `bun run build`; `MD_TEST_NETWORK=1 bun test`; fixture test (plain and `-O`); converter and JWT smokes, JWT again with `NODE_OPTIONS=--throw-deprecation`; LiteLLM smoke (plain and `-O`) and `-O` negative test; `docker build -f Dockerfile.remote --build-arg NODE_IMAGE=node:24-bookworm-slim`; image `node -p process.version` and `ldd` check; container + `wait-for-container.sh` + `remote-http-smoke.ts` + example; registry container + `multitenant-http-smoke.ts` + example |
-| Remote MVP, job `stdio-and-compose` | every push, PR | `bash -n`; `shellcheck -x`; `docker-smoke-test.test.sh`; `docker compose config -q` x3; `docker-smoke-test.sh` |
-| Cross-platform (`cross-platform.yml`) | every push, PR; macOS + Windows | markitdown 0.1.5 on PATH; `bun run typecheck`; `bun test src/utils.test.ts src/Markdownify.test.ts src/download.test.ts src/server.test.ts src/tools.test.ts` |
+| Checks (`checks.yml`, called by Remote MVP and by publication), job `tests` | PRs and `main`; Node 24 | Node 24 check; `bun install --frozen-lockfile --ignore-scripts`; `bun run typecheck`; `bun scripts/check-env-docs.ts`; assert guard; `uv pip install --system` markitdown 0.1.5; `bun run build`; `MD_TEST_NETWORK=1 bun test`; fixture generator test (also `-O`) |
+| Checks, job `smokes` | PRs and `main` | build; markitdown and LiteLLM via uv; `remote-converter-smoke.ts`; `jwt-http-smoke.ts` (also with `--throw-deprecation`); LiteLLM health smoke (also `-O`) and its negative-path test |
+| Remote MVP (`remote-mvp.yml`), job `remote` (required status check) | PRs and `main`, after Checks | passes only if every Checks job succeeded |
+| Checks, job `lint` | PRs and `main` | `bash -n`; `shellcheck -x`; `docker-smoke-test.test.sh`; `docker compose config -q` x3 |
 | Docs (`docs.yml`) | PRs and `main` pushes touching doc paths | `pip install -r docs/requirements.txt`; `python mkdocs_hooks.py`; `mkdocs build --strict`; deploys Pages from `main` |
-| Docker Hub publication (`docker-publish.yml`) | push to `main`, manual | typecheck, both builds, `bun test src/remote`, `bun test` (no `MD_TEST_NETWORK`), converter/JWT (also `--throw-deprecation`)/LiteLLM smokes, shellcheck, `docker-smoke-test.test.sh`, fixture test; builds the image, checks its Node 24 and `ldd`, tests it with three agents, then pushes |
+| Docker Hub publication (`docker-publish.yml`) | release tags `vX.Y.Z`, manual | validates the tag; runs `checks.yml`; builds the remote image, checks its Node 24 and `ldd`, tests it single-key and with three agents plus the upload example; pushes it and creates the GitHub Release. Also builds the stdio image and runs `docker-smoke-test.sh`. The only workflow that builds images. |
 
-All jobs take Bun 1.4.2, Node 24 and Python 3.12 from `mise.toml` through `jdx/mise-action`. Node: 24 everywhere (publication, Cross-platform and Remote MVP's `remote` job; its `stdio-and-compose` job needs no Node).
+All jobs take Bun 1.4.2, Node 24, Python 3.12 and uv from `mise.toml` through `jdx/mise-action`; Python packages are installed with `uv pip install --system`. Remote MVP runs for pull requests and for `main` only (a branch without a PR gets no run), and a newer commit cancels the older run. All CI is on Linux; tests and smokes run on both amd64 and arm64.
 
-## Timing (observed 2026-12-06, Linux, as root, `.venv` present)
+## Timing
 
-- `bun test`: 678 tests in 35 files, 674 pass, 4 skip, 36-41 s.
-- `bun test src/remote`: 304 tests in 27 files, 1 skip, 17-19 s.
-- `MD_TEST_NETWORK=1 bun test src/Markdownify.test.ts -t fromRepo`: 21 tests (3 of them clone), ~10 s (network bound).
-- Slowest files: `src/Markdownify.test.ts` ~14 s (real markitdown), `src/remote/cleanup.test.ts` ~6 s (runs
-  `bun run build:remote`, then `node`), `src/download.test.ts` ~4 s, `src/remote/index.test.ts` ~4 s.
-  Everything else is under ~1 s.
-- `bun run typecheck` ~4 s; each build ~3 s.
-
-Counts grow; treat these as orders of magnitude.
+A full `bun test` takes about half a minute on Linux with `dist/` built; CI logs have the current counts and
+times. The slow files are the ones that start real processes: `src/Markdownify.test.ts` (real markitdown),
+`src/remote/index.test.ts` and `src/remote/cleanup.test.ts` (real servers; the latter runs
+`bun run build:remote` first only when `dist/remote` is missing or older than `src/`) and `src/download.test.ts`
+(connect timeouts).
 
 ## Writing new tests
 
@@ -248,6 +244,6 @@ Counts grow; treat these as orders of magnitude.
   at `127.0.0.1`; use `closedPort()` for a refused port; `createJwtFixture()` and call `close()` in `afterEach`.
 - Restore every environment variable you set. Spawn children with `process.execPath`, or `node` from PATH
   only behind `describe.skipIf(!Bun.which("node"))`.
-- Guard platform or privilege assumptions with `test.skipIf(...)` (win32, non-Linux, root), never by deleting checks.
+- Guard privilege or environment assumptions with `test.skipIf(...)` (root, no `/proc`, missing tool), never by deleting checks.
 - Stdio file-race tests use `_fileAccessTestHooks` in `src/utils.ts` instead of timing.
 - After writing a test, break the code under test once and confirm the test fails.

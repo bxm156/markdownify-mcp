@@ -35,7 +35,7 @@ The publication target is **`bryanmarty/markdownify-mcp`**. In this GitHub repos
 
 Use a token rather than an account password. Do not paste either credential into issues, PR descriptions, source files, or chat. Create the target Docker Hub repository and choose its visibility before enabling publication.
 
-[Docker Hub publication](../.github/workflows/docker-publish.yml) runs on pushes to `main`, on release tags `vX.Y.Z`, and on manual dispatches selecting either. Other branches cannot publish. It checks out the event commit, builds/tests the source, runs real converter checks, loads a `linux/amd64` image, and exercises the actual image with three disposable agent credentials. Only after those checks does it log into Docker Hub and push that same tested image; there is no second rebuild.
+[Docker Hub publication](../.github/workflows/docker-publish.yml) runs on release tags `vX.Y.Z`, and on manual dispatches selecting such a tag. Branches, `main` included, cannot publish. It checks out the event commit, builds/tests the source, runs real converter checks, loads a `linux/amd64` image, and exercises the actual image with three disposable agent credentials. Only after those checks does it log into Docker Hub and push that same tested image; there is no second rebuild.
 
 Successful configured runs publish these tags:
 
@@ -44,16 +44,15 @@ Successful configured runs publish these tags:
 | `X.Y.Z` (for example `1.2.0`) | release tag `vX.Y.Z` | no: one release |
 | `X.Y` (for example `1.2`) | release tag, when it is the newest patch of `X.Y` | yes: newest patch of that minor |
 | `X` (for example `1`) | release tag, when it is the newest release of major `X` | yes: newest release of that major |
-| `latest` | every `main` commit, never a release tag | yes: newest `main` commit |
-| `sha-<full commit SHA>` | every `main` commit | no: one commit |
+| `latest` | release tag, when it is the newest release | yes: newest release |
 
-**Pin `X.Y.Z` in production** (or its digest), and upgrade deliberately after reading [the changelog](https://github.com/bxm156/markdownify-mcp/blob/main/CHANGELOG.md). `X.Y` and `X` pick up later patch or minor releases automatically; `latest` follows `main` and may contain unreleased changes. A patch tagged for an older line (say `1.1.5` after `1.2.0`) moves only `1.1`, never `1`; no release moves `latest`. Release images carry `org.opencontainers.image.version` = `X.Y.Z`.
+**Pin `X.Y.Z` in production** (or its digest), and upgrade deliberately after reading [the changelog](https://github.com/bxm156/markdownify-mcp/blob/main/CHANGELOG.md). `X.Y` and `X` pick up later patch or minor releases automatically; `latest` follows the newest release. A patch tagged for an older line (say `1.1.5` after `1.2.0`) moves only `1.1`, never `1`; no release moves `latest`. Release images carry `org.opencontainers.image.version` = `X.Y.Z`.
 
 A release run refuses a tag that is not exactly `vX.Y.Z` that differs from `v` plus the `version` in `package.json`, whose version has no `## [X.Y.Z] - YYYY-MM-DD` section in `CHANGELOG.md`, or whose commit is not on `main`, before any test runs. After the image is pushed, a separate job with `contents: write` creates the GitHub Release for the tag, with that version's section of `CHANGELOG.md` as its notes (a missing section fails the job). When that release is the newest overall, the job also moves the git tag `latest` to it, so `latest` in the repository is the newest release while the image tag `latest` is the newest `main` commit. How to cut a release: [.github/workflows/CLAUDE.md](../.github/workflows/CLAUDE.md#releasing).
 
-Missing secrets leave the validation green and explicitly report that publication was skipped. A failing check stops publication. Concurrent publication runs (main and tags) are serialized, and a `main` run skips publication if `main` has already advanced before the publication check. PR validation remains in the separate Remote MVP workflow; untrusted PRs do not receive Docker Hub secrets.
+Missing secrets leave the validation green and explicitly report that publication was skipped. A failing check stops publication. Concurrent publication runs are serialized. PR validation remains in the separate Remote MVP workflow; untrusted PRs do not receive Docker Hub secrets.
 
-The current workflow publishes only `linux/amd64`; it makes no claim about tested ARM images. For fully reproducible selection pin the digest of a release (`bryanmarty/markdownify-mcp:1.2.0@sha256:...`): version and commit tags identify the tested source, but Docker Hub tags can be overwritten by operators. For example:
+The current workflow publishes only `linux/amd64`; it makes no claim about tested ARM images. For fully reproducible selection pin the digest of a release (`bryanmarty/markdownify-mcp:1.2.0@sha256:...`): version tags identify the tested source, but Docker Hub tags can be overwritten by operators. For example:
 
 ```sh
 docker pull bryanmarty/markdownify-mcp:1.2.0

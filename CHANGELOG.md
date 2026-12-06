@@ -4,7 +4,7 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Container images are published to Docker Hub as `bryanmarty/markdownify-mcp:X.Y.Z` (also `X.Y` and `X`)
-for each release tag `vX.Y.Z`; `latest` follows `main`.
+for each release tag `vX.Y.Z`; `latest` is the newest release.
 
 ## [Unreleased]
 
@@ -27,7 +27,7 @@ These changes can break an existing setup or change observable behaviour:
 - A graceful remote shutdown now records running conversions as the retryable `CONVERSION_INTERRUPTED`, as crash recovery does; `CONVERSION_CANCELLED` is reserved for deleting a running job ([#64](https://github.com/bxm156/markdownify-mcp/pull/64)).
 - A stale data-volume `.lock` left by a SIGKILL, OOM kill or host crash is reclaimed after `MD_LOCK_STALE_AFTER_MS` (default 60 s; `0` keeps the old never-reclaim behaviour) ([#71](https://github.com/bxm156/markdownify-mcp/pull/71)).
 - Re-reads of a completed result are audited as sampled `read_markdown_repeat` records (every 10th read pass) instead of being hidden by coalescing ([#64](https://github.com/bxm156/markdownify-mcp/pull/64), [#71](https://github.com/bxm156/markdownify-mcp/pull/71)).
-- Images are now tagged by release (`X.Y.Z`, `X.Y`, `X`) besides `latest` and `sha-<commit>`; pin `X.Y.Z` in production.
+- Images are tagged by release (`X.Y.Z`, `X.Y`, `X`, and `latest` for the newest release) and published only for release tags; pin `X.Y.Z` in production.
 
 ### Added
 
@@ -49,6 +49,11 @@ These changes can break an existing setup or change observable behaviour:
 
 ### Changed
 
+- Container images are published for releases only. `latest` is now the newest release instead of the newest
+  `main` commit, and per-commit `sha-<commit>` tags are no longer pushed.
+- Linux is now the only supported and tested platform for the stdio server. The Windows code (`setup.bat`,
+  the `.venv\Scripts` lookup, `taskkill`) is removed, and macOS is no longer tested; on either, run the
+  container image.
 - Node 24 is the runtime of the image and the only supported major ([#75](https://github.com/bxm156/markdownify-mcp/pull/75), [#77](https://github.com/bxm156/markdownify-mcp/pull/77)).
 - The stdio downloader connects with staggered, IPv6-first attempts (RFC 8305 style), budgets each connect and TLS handshake, and moves to the next address on connection-phase resets but never on certificate errors ([#58](https://github.com/bxm156/markdownify-mcp/pull/58), [#64](https://github.com/bxm156/markdownify-mcp/pull/64), [#71](https://github.com/bxm156/markdownify-mcp/pull/71)).
 - Converters run in their own process group with a private temporary directory; a timeout or server shutdown (SIGINT, SIGTERM, SIGHUP) kills the whole tree ([#75](https://github.com/bxm156/markdownify-mcp/pull/75), [#76](https://github.com/bxm156/markdownify-mcp/pull/76)).

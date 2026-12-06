@@ -165,7 +165,7 @@ describe("stdio bootstrap (src/index.ts)", () => {
     ["SIGINT", 130],
     ["SIGHUP", 129],
   ] as const) {
-    test.skipIf(process.platform === "win32")(
+    test(
       `${signal} stops the server with status ${expectedCode} and kills a running converter tree`,
       async () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mdfy-index-"));
