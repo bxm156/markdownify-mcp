@@ -29,7 +29,7 @@ MCP controls the job; the runtime transfers the bytes. Connecting an MCP client 
 ## Platform support
 
 - **Remote HTTP service** (`dist/remote/index.js`, the service this README documents): Linux only, shipped as a container image. On Windows, run the image with Docker Desktop; see the [quickstart](docs/QUICKSTART.md) and [container guide](docs/CONTAINERS.md). Started directly on Windows, the process exits with an error.
-- **Local stdio server** (`dist/index.js`): macOS and Linux. Windows is not supported or tested; `setup.bat` and the Windows code paths remain, as is. Set it up with `setup.sh`, or `setup.bat` on Windows, where the converter is `.venv/Scripts/markitdown.exe`. CI runs its tests on macOS and Windows as well as Linux.
+- **Local stdio server** (`dist/index.js`): macOS and Linux. Set it up with `setup.sh`. CI runs its tests on Linux and macOS. Windows is not supported or tested; `setup.bat` and the Windows code paths remain as they are.
 
 Document conversion itself has no Windows or Microsoft Office dependency: MarkItDown reads Office and PDF files with pure-Python parsers (mammoth, openpyxl, python-pptx, pdfminer.six).
 

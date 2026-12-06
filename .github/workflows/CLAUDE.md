@@ -25,8 +25,8 @@ workflows use `permissions: contents: read` unless stated.
 ## remote-mvp.yml ("Remote MVP")
 
 Triggers: `pull_request` and `push` to `main` (a push to a PR branch would otherwise run everything twice; a
-branch without a PR gets no run). Concurrency group per workflow and ref; a newer PR commit cancels the older
-run, runs on `main` are never cancelled. No secrets. Jobs `tests`, `smokes` and `image` run in parallel so the
+branch without a PR gets no run). Concurrency group per workflow and PR ref; a newer PR commit cancels the older
+run. A run on `main` has a group of its own (`github.run_id`), so it is never cancelled or replaced while pending. No secrets. Jobs `tests`, `smokes` and `image` run in parallel so the
 required check takes as long as the slowest of them, not their sum.
 
 - Job `tests` (15 min): checks that `node --version` on PATH is 24.x (Node-only tests would otherwise skip

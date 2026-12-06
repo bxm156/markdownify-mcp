@@ -9,7 +9,8 @@ permissions:
   contents: read
 # A newer commit on a pull request replaces the run of the older one. Runs on main are never cancelled.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Per pull request; unique per run otherwise, so a queue of pushes to main never replaces a pending run.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   # `tests`, `smokes` and `image` run in parallel; `remote` at the end is the single required status check
