@@ -41,8 +41,8 @@ bun install --frozen-lockfile --ignore-scripts   # --ignore-scripts: skip the pr
 bun run typecheck                                # tsc --noEmit -p tsconfig.check.json (src, tests, scripts, examples)
 bun run build                                    # stdio + remote -> dist/ (tsc, chmod +x dist/*.js)
 bun run build:remote                             # same tsc build, no chmod; used by CI and Dockerfile.remote
-bun test                                         # everything: stdio, remote, scripts/*.test.ts (~35-40 s)
-bun test src/remote                              # remote suite only (= bun run test:remote, ~17 s)
+bun test                                         # everything: stdio, remote, scripts/*.test.ts
+bun test src/remote                              # remote suite only (= bun run test:remote)
 bun test src/remote/jobs.test.ts -t "<regex>"    # one file / matching tests
 bun start                                        # stdio server (bun dist/index.js)
 bun run start:remote                             # remote server (node dist/remote/index.js; needs MD_* env, see docs/REMOTE.md)
