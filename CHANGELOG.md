@@ -8,6 +8,8 @@ for each release tag `vX.Y.Z`; `latest` is the newest release.
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-21
+
 ### Fixed
 
 - Tools can be listed with a call-scoped JWT (`mcp:tools/call`), not only with `mcp:tools/list`. The MCP client SDK lists tools on the call token to validate a successful call's result, and LiteLLM's signer puts no list scope on a call token, so every tool call through LiteLLM ran and then returned `AUTH_SCOPE_REQUIRED` in place of its result. The tools/list scope denial is removed, since every token the verifier accepts may now list ([#91](https://github.com/bxm156/markdownify-mcp/issues/91)).
@@ -95,5 +97,6 @@ These changes can break an existing setup or change observable behaviour:
 - Windows support in the remote server ([#71](https://github.com/bxm156/markdownify-mcp/pull/71)); the stdio server still runs on Windows.
 - `MD_JWT_PRINCIPALS_FILE` and the JWT principal map: the verified `sub` is the owner ([#6](https://github.com/bxm156/markdownify-mcp/pull/6)).
 
-[Unreleased]: https://github.com/bxm156/markdownify-mcp/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/bxm156/markdownify-mcp/compare/v1.2.1...HEAD
+[1.2.1]: https://github.com/bxm156/markdownify-mcp/releases/tag/v1.2.1
 [1.2.0]: https://github.com/bxm156/markdownify-mcp/releases/tag/v1.2.0
