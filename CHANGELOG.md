@@ -8,6 +8,10 @@ for each release tag `vX.Y.Z`; `latest` is the newest release.
 
 ## [Unreleased]
 
+### Fixed
+
+- Scope denials identify the upstream operation and missing JWT scopes, and retain catalog recovery guidance when a gateway reduces a discovery failure to exception text ([#91](https://github.com/bxm156/markdownify-mcp/issues/91)).
+
 ## [1.2.0] - 2026-12-02
 
 First release of this fork (`bxm156/markdownify-mcp`) since upstream 1.1.0. It adds the remote HTTP MCP

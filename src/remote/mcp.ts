@@ -6,8 +6,8 @@
  * JWT principal needs `mcp:tools/list` to list tools; to call one it needs `mcp:tools/call` and a per-tool scope
  * `mcp:tools/<name>:call`, where <name> is the bare tool name or the tool prefix (default "markdownify-") followed by it.
  * A tools/call failure is returned as an isError result whose text is an errorResponse body. A tools/list scope failure
- * is a JSON-RPC error (code -32600, message "Scope not granted") whose `data` is that same errorResponse body, so a
- * client reads `error.data.error_info.code` (AUTH_SCOPE_REQUIRED).
+ * is a JSON-RPC error (code -32600) whose `data` is that same errorResponse body. Its message also carries the JSON
+ * envelope so gateways that stringify an upstream exception preserve the code and recovery guidance.
  */
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { CallToolRequestSchema, ErrorCode as RpcErrorCode, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
@@ -21,9 +21,13 @@ export const SERVER_INFO = { name: "markdownify-remote", version: "0.1.0" } as c
 const id = z.string().uuid();
 /**
  * A list-level failure as a JSON-RPC error: the SDK copies a numeric `code`, the message and `data` into the response.
- * Not an McpError, whose message would gain an "MCP error <code>:" prefix on the wire.
+ * Include the envelope in the message too: LiteLLM's call_tool can list the upstream tools, then turn a list denial
+ * into exception text without its data. Keep the SDK's numeric protocol code and structured data for direct clients.
  */
-function rpcError(error: ServiceError) { return Object.assign(new Error(error.message), { code: RpcErrorCode.InvalidRequest, data: errorResponse(error) }); }
+function rpcError(error: ServiceError) {
+  const body = errorResponse(error);
+  return Object.assign(new Error(JSON.stringify(body)), { code: RpcErrorCode.InvalidRequest, data: body });
+}
 /** Tool descriptions (written for the calling agent) and strict input schemas: unknown argument keys are rejected. */
 const definitions = {
   get_service_health: { description: "Use to check service readiness, storage/converter/audit checks, and your own job states, reserved bytes, your own jobs' retention cleanup failures, configured quota/concurrency limits and limits.effective (the tightest caps that apply to you, including any operator override for you). Never returns other users' job counts, usage or IDs. Queue saturation is normal and does not make the process unhealthy. This is not a converter quality test; follow existing error guidance on failures.", schema: z.strictObject({}) },
@@ -40,14 +44,19 @@ export function createRemoteServer(service: JobService, publicBaseUrl: string, p
   const base = publicBaseUrl.replace(/\/$/, "");
   const server = new Server(SERVER_INFO, { capabilities: { tools: {} } });
   server.setRequestHandler(ListToolsRequestSchema, async () => {
-    if (principal.scopes && !principal.scopes.includes("mcp:tools/list")) throw rpcError(new ServiceError(403, "Scope not granted", "AUTH_SCOPE_REQUIRED"));
+    if (principal.scopes && !principal.scopes.includes("mcp:tools/list")) throw rpcError(new ServiceError(403, "Scope not granted", "AUTH_SCOPE_REQUIRED", { source: "markdownify", operation: "tools/list", missing_scopes: ["mcp:tools/list"] }));
     return { tools: Object.entries(definitions).map(([name, definition]) => ({ name, description: definition.description, inputSchema: z.toJSONSchema(definition.schema) as any })) };
   });
   server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
     try {
       const definition = Object.hasOwn(definitions, params.name) ? definitions[params.name as keyof typeof definitions] : undefined;
       if (!definition) throw new ServiceError(400, "Unknown tool", "UNKNOWN_TOOL");
-      if (principal.scopes && (!principal.scopes.includes("mcp:tools/call") || ![params.name, `${principal.toolPrefix ?? "markdownify-"}${params.name}`].some(name => principal.scopes!.includes(`mcp:tools/${name}:call`)))) throw new ServiceError(403, "Scope not granted", "AUTH_SCOPE_REQUIRED");
+      if (principal.scopes) {
+        const acceptedToolScopes = [...new Set([params.name, `${principal.toolPrefix ?? "markdownify-"}${params.name}`].map(name => `mcp:tools/${name}:call`))];
+        const missingScopes = principal.scopes.includes("mcp:tools/call") ? [] : ["mcp:tools/call"];
+        if (!acceptedToolScopes.some(scope => principal.scopes!.includes(scope))) missingScopes.push(acceptedToolScopes[0]!);
+        if (missingScopes.length) throw new ServiceError(403, "Scope not granted", "AUTH_SCOPE_REQUIRED", { source: "markdownify", operation: "tools/call", tool: params.name, missing_scopes: missingScopes, accepted_tool_scopes: acceptedToolScopes });
+      }
       const parsed = definition.schema.safeParse(params.arguments ?? {});
       if (!parsed.success) throw new ServiceError(400, "Invalid tool arguments", "INVALID_ARGUMENTS");
       const args = parsed.data as any;

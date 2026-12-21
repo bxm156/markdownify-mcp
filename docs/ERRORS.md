@@ -17,7 +17,7 @@ MCP tool errors have `isError: true` and JSON text:
 }
 ```
 
-A tools/list refused for a missing scope (JWT mode without `mcp:tools/list`) cannot return a tool result, so it is a JSON-RPC error that carries the same body in its `data`. Read the code from `error.data.error_info.code`, not from the message:
+A tools/list refused for a missing scope (JWT mode without `mcp:tools/list`) cannot return a tool result, so it is a JSON-RPC error that carries the same body in its `data`. Read the code from `error.data.error_info.code`. The `message` also contains that body's JSON, so a gateway that stringifies the upstream exception preserves the catalog code and recovery guidance:
 
 ```json
 {
@@ -25,10 +25,10 @@ A tools/list refused for a missing scope (JWT mode without `mcp:tools/list`) can
   "id": 2,
   "error": {
     "code": -32600,
-    "message": "Scope not granted",
+    "message": "{\"error\":\"Scope not granted\",\"error_info\":{\"code\":\"AUTH_SCOPE_REQUIRED\",\"message\":\"Scope not granted\",\"retryable\":false,\"next_steps\":[\"Ask the gateway/operator to grant details.missing_scopes to this agent. ...\"],\"details\":{\"source\":\"markdownify\",\"operation\":\"tools/list\",\"missing_scopes\":[\"mcp:tools/list\"]}}}",
     "data": {
       "error": "Scope not granted",
-      "error_info": {"code": "AUTH_SCOPE_REQUIRED", "message": "Scope not granted", "retryable": false, "next_steps": ["Ask the gateway/operator to grant this tool's scope to your agent. ..."]}
+      "error_info": {"code": "AUTH_SCOPE_REQUIRED", "message": "Scope not granted", "retryable": false, "next_steps": ["Ask the gateway/operator to grant details.missing_scopes to this agent. ..."], "details": {"source": "markdownify", "operation": "tools/list", "missing_scopes": ["mcp:tools/list"]}}
     }
   }
 }
@@ -36,8 +36,29 @@ A tools/list refused for a missing scope (JWT mode without `mcp:tools/list`) can
 
 The MCP SDK client surfaces this as an `McpError` with `code` -32600 and the same `data`. These abbreviated examples illustrate the shape; follow the actual returned next_steps. Upload errors use the same envelope with HTTP status. A status call itself succeeds for a failed conversion but returns `status: failed`, `error` and `error_info`: stop polling. Codes/details survive restart; old manifests without codes receive safe fallback guidance.
 
+### Scope denials through a gateway
+
+Denied `tools/call` requests return `isError: true` with the JSON error envelope in `content[].text`. `AUTH_SCOPE_REQUIRED` includes `details.source: "markdownify"`, the upstream `operation`, the requested `tool` (for calls), and `missing_scopes`. If the per-tool requirement is missing, `missing_scopes` names its bare form; either entry in `accepted_tool_scopes` satisfies that requirement. For example, a list-only JWT calling `create_upload` receives:
+
+```json
+{
+  "source": "markdownify",
+  "operation": "tools/call",
+  "tool": "create_upload",
+  "missing_scopes": ["mcp:tools/call", "mcp:tools/create_upload:call"],
+  "accepted_tool_scopes": ["mcp:tools/create_upload:call", "mcp:tools/markdownify-create_upload:call"]
+}
+```
+
+These are requirements, not a dump of the caller's JWT, identity or credentials. `lookup_error` uses the same catalog but itself needs authorization; recovery guidance is included in the denial even when that lookup is unavailable.
+
+LiteLLM's `call_tool` may perform upstream discovery during execution. A denial with `operation: "tools/list"` therefore means that request needs `mcp:tools/list`, even if the client already discovered the gateway's meta-tools or cached schema. Grant discovery and execution through the configured signer; do not bypass the list check. See [gateway scope provisioning](REMOTE.md#jwt-scopes-for-upload-and-conversion).
+
+A bare `MCPError: Scope not granted` without this envelope cannot identify the failing component. Compare the upstream `tools/list` and `tools/call` responses with the gateway response and check the deployed Markdownify version. A gateway can discard structured JSON-RPC data, and an older service can emit a bare message. Gateway key admission failures happen before Markdownify and cannot be rewritten by this service. Successful initialization or gateway schema discovery proves neither upstream call authorization nor upload-grant availability. No upload grant is issued until `create_upload` is authorized.
+
 | Code | Recovery | Setting |
 | --- | --- | --- |
+| AUTH_SCOPE_REQUIRED | Operator grants `details.missing_scopes` through the gateway signer; refresh authorized tokens, then retry | Discovery: `mcp:tools/list`; execution: `mcp:tools/call` and the requested per-tool scope |
 | FILE_TOO_LARGE | Reduce/split input or ask operator; new reservation with actual size | MD_MAX_UPLOAD_BYTES |
 | JOB_LIMIT_EXCEEDED | Authorized own-job deletion, retention expiry or operator | Global/tenant/agent job budget |
 | STORAGE_LIMIT_EXCEEDED | Same cleanup; allow for input plus maximum output reservation | Global/tenant/agent storage budget |
