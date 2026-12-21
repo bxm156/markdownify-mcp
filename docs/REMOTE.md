@@ -80,6 +80,26 @@ Grant the agent's LiteLLM virtual key access to the `markdownify` MCP server. Co
 
 This configuration follows the [LiteLLM MCP configuration reference](https://docs.litellm.ai/docs/mcp_config_reference), checked through Firecrawl on October 6, 2026. Live LiteLLM interoperability and internet deployment still require testing in your deployment environment.
 
+### JWT scopes for upload and conversion
+
+For LiteLLM-signed JWT deployments, provision a distinct machine user and virtual key per agent, grant the key `object_permission.mcp_servers: ["markdownify"]` and the needed tool access, and keep the outbound signer's scope auto-generation enabled. Configure the signer and Markdownify as described in [JWT.md](JWT.md). Server/key admission in LiteLLM is separate from the JWT scopes Markdownify checks.
+
+Every upstream discovery request needs `mcp:tools/list`. Every tool call needs **both** `mcp:tools/call` and a per-tool scope:
+
+| Tool | Per-tool scope (bare name) |
+| --- | --- |
+| `create_upload` | `mcp:tools/create_upload:call` |
+| `start_conversion` | `mcp:tools/start_conversion:call` |
+| `get_conversion_status` | `mcp:tools/get_conversion_status:call` |
+| `get_markdown` | `mcp:tools/get_markdown:call` |
+| `delete_job` | `mcp:tools/delete_job:call` |
+| `lookup_error` | `mcp:tools/lookup_error:call` |
+| `get_service_health` | `mcp:tools/get_service_health:call` |
+
+The configured alias is also accepted: with the default `MD_JWT_TOOL_PREFIX=markdownify-`, `mcp:tools/markdownify-create_upload:call` substitutes for the bare per-tool scope. Grant only the tools that agent needs. A gateway may list upstream tools while executing its `call_tool` meta-tool, so include discovery scope in those signed requests too. Gateway initialization and `get_tool_schema` success alone do not authorize the upstream operation.
+
+An authorized `create_upload` issues the separate, single-job PUT credentials; the caller does not need to provision an upload signer or reuse its JWT for PUT. A scope denial occurs before that reservation/grant is created. Follow `AUTH_SCOPE_REQUIRED` and `error_info.details.missing_scopes` as described in [error recovery](ERRORS.md#scope-denials-through-a-gateway); fix gateway authorization and refresh through the configured signer rather than editing claims. Registry/single-key authentication has no JWT scope requirement.
+
 ## Streaming runtime example
 
 `examples/upload-and-convert.ts` uses the MCP SDK, discovers direct or gateway-prefixed tools, streams a local file, polls with a finite deadline, and writes paginated Markdown to a new file. It refuses to overwrite an existing output and does not log the upload token. Set environment variables using your shell or secret manager:

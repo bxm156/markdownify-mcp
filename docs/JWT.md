@@ -42,7 +42,7 @@ Create separate LiteLLM machine users, e.g. `markdownify-agent-a` and `markdowni
 
 Two keys attached to the same `user_id` intentionally resolve to the same agent, which supports key rotation. Different agents must have different user IDs. LiteLLM's stored upstream credentials also belong to user IDs, not individual keys. [Machine-user/key provisioning reference](https://docs.litellm.ai/docs/mcp_per_user_auth).
 
-The signer generates `mcp:tools/list` and per-tool call scopes. Markdownify requires list scope for discovery, and both `mcp:tools/call` plus `mcp:tools/<name>:call` for execution. It also accepts a configured alias prefix (`markdownify-` by default). Leave scope auto-generation enabled; do not replace it with an unrelated generic scope. Verify your gateway injects JWTs for upstream initialization, discovery and execution; unsupported older gateway versions must be upgraded rather than weakening server checks.
+The signer generates `mcp:tools/list` and per-tool call scopes. Markdownify requires list scope for discovery, and both `mcp:tools/call` plus `mcp:tools/<name>:call` for execution. It also accepts a configured alias prefix (`markdownify-` by default). Leave scope auto-generation enabled; do not replace it with an unrelated generic scope. Verify your gateway injects JWTs for upstream initialization, discovery and execution; unsupported older gateway versions must be upgraded rather than weakening server checks. See the [per-tool scope table](REMOTE.md#jwt-scopes-for-upload-and-conversion) and [gateway scope-denial diagnostics](ERRORS.md#scope-denials-through-a-gateway), including discovery failures surfaced during `call_tool`.
 
 ## 2. Agent identity comes from LiteLLM
 
