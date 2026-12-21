@@ -3,14 +3,15 @@
  * principal, so every tool acts only on the caller's own jobs.
  *
  * Authorization: a principal without `scopes` (credential registry or MD_API_KEY mode) may list and call every tool. A
- * JWT principal needs `mcp:tools/list` to list tools; to call one it needs `mcp:tools/call` and a per-tool scope
- * `mcp:tools/<name>:call`, where <name> is the bare tool name or the tool prefix (default "markdownify-") followed by it.
- * A tools/call failure is returned as an isError result whose text is an errorResponse body. A tools/list scope failure
- * is a JSON-RPC error (code -32600) whose `data` is that same errorResponse body. Its message also carries the JSON
- * envelope so gateways that stringify an upstream exception preserve the code and recovery guidance.
+ * JWT principal may list tools with `mcp:tools/list` or `mcp:tools/call`, which every token the verifier accepts holds
+ * (jwt.ts), so listing is never refused. The MCP client SDK validates a successful tools/call result by listing tools on
+ * the same session, with the same token, and LiteLLM's signer puts no `mcp:tools/list` on a call token (#91). To call a
+ * tool a JWT principal needs `mcp:tools/call` and a per-tool scope `mcp:tools/<name>:call`, where <name> is the bare
+ * tool name or the tool prefix (default "markdownify-") followed by it. A tools/call failure is returned as an isError
+ * result whose text is an errorResponse body.
  */
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { CallToolRequestSchema, ErrorCode as RpcErrorCode, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { JobService, ServiceError } from "./jobs.js";
 import type { AuthenticatedPrincipal } from "./auth.js";
@@ -19,15 +20,6 @@ import { errorResponse, lookupError } from "./errors.js";
 /** Name and version reported by initialize, including by the anonymous probe server in http.ts. */
 export const SERVER_INFO = { name: "markdownify-remote", version: "0.1.0" } as const;
 const id = z.string().uuid();
-/**
- * A list-level failure as a JSON-RPC error: the SDK copies a numeric `code`, the message and `data` into the response.
- * Include the envelope in the message too: LiteLLM's call_tool can list the upstream tools, then turn a list denial
- * into exception text without its data. Keep the SDK's numeric protocol code and structured data for direct clients.
- */
-function rpcError(error: ServiceError) {
-  const body = errorResponse(error);
-  return Object.assign(new Error(JSON.stringify(body)), { code: RpcErrorCode.InvalidRequest, data: body });
-}
 /** Tool descriptions (written for the calling agent) and strict input schemas: unknown argument keys are rejected. */
 const definitions = {
   get_service_health: { description: "Use to check service readiness, storage/converter/audit checks, and your own job states, reserved bytes, your own jobs' retention cleanup failures, configured quota/concurrency limits and limits.effective (the tightest caps that apply to you, including any operator override for you). Never returns other users' job counts, usage or IDs. Queue saturation is normal and does not make the process unhealthy. This is not a converter quality test; follow existing error guidance on failures.", schema: z.strictObject({}) },
@@ -44,7 +36,6 @@ export function createRemoteServer(service: JobService, publicBaseUrl: string, p
   const base = publicBaseUrl.replace(/\/$/, "");
   const server = new Server(SERVER_INFO, { capabilities: { tools: {} } });
   server.setRequestHandler(ListToolsRequestSchema, async () => {
-    if (principal.scopes && !principal.scopes.includes("mcp:tools/list")) throw rpcError(new ServiceError(403, "Scope not granted", "AUTH_SCOPE_REQUIRED", { source: "markdownify", operation: "tools/list", missing_scopes: ["mcp:tools/list"] }));
     return { tools: Object.entries(definitions).map(([name, definition]) => ({ name, description: definition.description, inputSchema: z.toJSONSchema(definition.schema) as any })) };
   });
   server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {

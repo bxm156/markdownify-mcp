@@ -35,8 +35,8 @@ Built with `bun run build:remote` (tsc to `dist/remote/`), shipped as `Dockerfil
   readiness (503 `SERVICE_UNAVAILABLE`). `REQUEST_TIMEOUT_MS` (5 min) and `HEADERS_TIMEOUT_MS` (30 s) are set only here.
 - `mcp.ts`: 7 tools: `get_service_health`, `create_upload`, `start_conversion`, `get_conversion_status`,
   `get_markdown`, `delete_job`, `lookup_error`. Schemas are `z.strictObject`. In JWT mode a call needs
-  `mcp:tools/call` plus `mcp:tools/<name>:call` (or `<prefix><name>`), and a listing needs `mcp:tools/list`. A listing
-  denial is a JSON-RPC error (-32600) whose `data` is the errorResponse body (`data.error_info.code`).
+  `mcp:tools/call` plus `mcp:tools/<name>:call` (or `<prefix><name>`), and a listing needs
+  `mcp:tools/list` or `mcp:tools/call`, which every accepted token holds, so listing is never refused (#91).
 - `auth.ts` / `jwt.ts` / `identity.ts`: a principal is `{tenantId, agentId}` matching `[A-Za-z0-9_-]{1,64}`. Registry
   tokens are compared as SHA-256 hashes with `timingSafeEqual` over every entry. JWT accepts RS256 only with a pinned
   JWKS (256 KiB cap). Headers `jku`/`x5u`/`jwk`/`x5c`/`crit` are rejected before key lookup. `sub` is both tenant and

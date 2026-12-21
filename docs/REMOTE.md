@@ -84,7 +84,7 @@ This configuration follows the [LiteLLM MCP configuration reference](https://doc
 
 For LiteLLM-signed JWT deployments, provision a distinct machine user and virtual key per agent, grant the key `object_permission.mcp_servers: ["markdownify"]` and the needed tool access, and keep the outbound signer's scope auto-generation enabled. Configure the signer and Markdownify as described in [JWT.md](JWT.md). Server/key admission in LiteLLM is separate from the JWT scopes Markdownify checks.
 
-Every upstream discovery request needs `mcp:tools/list`. Every tool call needs **both** `mcp:tools/call` and a per-tool scope:
+Listing tools needs `mcp:tools/list` or `mcp:tools/call`, so a call token can list too. Every tool call needs **both** `mcp:tools/call` and a per-tool scope:
 
 | Tool | Per-tool scope (bare name) |
 | --- | --- |
@@ -96,7 +96,7 @@ Every upstream discovery request needs `mcp:tools/list`. Every tool call needs *
 | `lookup_error` | `mcp:tools/lookup_error:call` |
 | `get_service_health` | `mcp:tools/get_service_health:call` |
 
-The configured alias is also accepted: with the default `MD_JWT_TOOL_PREFIX=markdownify-`, `mcp:tools/markdownify-create_upload:call` substitutes for the bare per-tool scope. Grant only the tools that agent needs. A gateway may list upstream tools while executing its `call_tool` meta-tool, so include discovery scope in those signed requests too. Gateway initialization and `get_tool_schema` success alone do not authorize the upstream operation.
+The configured alias is also accepted: with the default `MD_JWT_TOOL_PREFIX=markdownify-`, `mcp:tools/markdownify-create_upload:call` substitutes for the bare per-tool scope. Grant only the tools that agent needs. The MCP client lists upstream tools on the call token after a successful call to validate its result; that listing is allowed. Gateway initialization and `get_tool_schema` success alone do not authorize the upstream operation.
 
 An authorized `create_upload` issues the separate, single-job PUT credentials; the caller does not need to provision an upload signer or reuse its JWT for PUT. A scope denial occurs before that reservation/grant is created. Follow `AUTH_SCOPE_REQUIRED` and `error_info.details.missing_scopes` as described in [error recovery](ERRORS.md#scope-denials-through-a-gateway); fix gateway authorization and refresh through the configured signer rather than editing claims. Registry/single-key authentication has no JWT scope requirement.
 

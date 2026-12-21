@@ -192,13 +192,12 @@ test("calls need the gateway call scope and a per-tool scope, with either the ba
     expect(result.isError, scope).toBe(true); expect(text(result).error_info.code, scope).toBe("AUTH_SCOPE_REQUIRED");
   }
 });
-test("a call-only token authenticates but cannot list tools", async () => {
+test("a call-only token authenticates and lists tools, and still calls only its own tool", async () => {
   const f = await deployment(), c = await f.client("machine-a", "mcp:tools/call mcp:tools/lookup_error:call");
-  // The JSON-RPC error keeps its message and carries the errorResponse body in `data`.
-  const error = await c.listTools().then(() => undefined, (caught: unknown) => caught as { code: number; message: string; data: any });
-  expect(error?.code).toBe(-32600); expect(error?.message).toContain("Scope not granted");
-  expect(error?.data).toMatchObject({ error: "Scope not granted", error_info: { code: "AUTH_SCOPE_REQUIRED", retryable: false } });
+  expect((await c.listTools()).tools.map(t => t.name)).toContain("get_service_health");
   ok(await c.callTool({ name: "lookup_error", arguments: { code: "FILE_TOO_LARGE" } }));
+  const denied = await c.callTool({ name: "get_service_health", arguments: {} });
+  expect(denied.isError).toBe(true); expect(text(denied).error_info.code).toBe("AUTH_SCOPE_REQUIRED");
 });
 
 test("a still-valid JWT keeps working until exp after the signer stops issuing, with no grace afterwards", async () => {
