@@ -4,23 +4,19 @@ import { createJwtFixture, toolJson, toolOk } from "./test-helpers.js";
 const fx = await createJwtFixture();
 afterEach(() => fx.close());
 
-test("a list denial retains its error envelope when a gateway stringifies the SDK exception", async () => {
-  const f = await fx.deployment(fx.verifier());
-  const client = await f.client("machine-a", "mcp:tools/call mcp:tools/create_upload:call");
-  const error = await client.listTools().then(() => undefined, (caught: unknown) => caught as { code: number; message: string; data: unknown });
-  expect(error?.code).toBe(-32600);
-  // Gateways may keep only exception type + message and discard JSON-RPC data (#91).
-  const gatewayText = `MCPError: ${error!.message}`;
-  const body = JSON.parse(gatewayText.slice(gatewayText.indexOf("{")));
-  expect(body).toEqual(error!.data);
-  expect(body.error_info).toMatchObject({
-    code: "AUTH_SCOPE_REQUIRED", retryable: false,
-    details: { source: "markdownify", operation: "tools/list", missing_scopes: ["mcp:tools/list"] },
+// LiteLLM's signer puts only `mcp:tools/call mcp:tools/<name>:call` on a call token, and the MCP client SDK lists tools
+// on the same session to validate a successful call's result. Refusing that listing replaced every result with
+// AUTH_SCOPE_REQUIRED after the call had already run (#91).
+for (const scope of ["mcp:tools/call mcp:tools/create_upload:call", "mcp:tools/call mcp:tools/markdownify-create_upload:call", "mcp:tools/call"]) {
+  test(`a call-scoped token (${scope}) can list tools after calling one`, async () => {
+    const f = await fx.deployment(fx.verifier());
+    const client = await f.client("machine-a", scope);
+    const result = await client.callTool({ name: "create_upload", arguments: { filename: "x.txt", size_bytes: 1 } });
+    expect((await client.listTools()).tools.map(t => t.name)).toContain("create_upload");
+    if (scope === "mcp:tools/call") expect(toolJson(result).error_info.code).toBe("AUTH_SCOPE_REQUIRED");
+    else toolOk(result);
   });
-  expect(body.error_info.next_steps.length).toBeGreaterThan(0);
-  // A list failure must not weaken independently authorized tool execution.
-  toolOk(await client.callTool({ name: "create_upload", arguments: { filename: "x.txt", size_bytes: 1 } }));
-});
+}
 
 for (const prefix of ["markdownify-", "gw_", ""]) {
   test(`call denial reports only missing requirements, accepting bare or ${JSON.stringify(prefix)} scopes`, async () => {

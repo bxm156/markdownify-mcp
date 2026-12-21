@@ -10,7 +10,8 @@ for each release tag `vX.Y.Z`; `latest` is the newest release.
 
 ### Fixed
 
-- Scope denials identify the upstream operation and missing JWT scopes, and retain catalog recovery guidance when a gateway reduces a discovery failure to exception text ([#91](https://github.com/bxm156/markdownify-mcp/issues/91)).
+- Tools can be listed with a call-scoped JWT (`mcp:tools/call`), not only with `mcp:tools/list`. The MCP client SDK lists tools on the call token to validate a successful call's result, and LiteLLM's signer puts no list scope on a call token, so every tool call through LiteLLM ran and then returned `AUTH_SCOPE_REQUIRED` in place of its result. The tools/list scope denial is removed, since every token the verifier accepts may now list ([#91](https://github.com/bxm156/markdownify-mcp/issues/91)).
+- Scope denials identify the upstream operation and missing JWT scopes ([#91](https://github.com/bxm156/markdownify-mcp/issues/91)).
 
 ## [1.2.0] - 2026-12-02
 
